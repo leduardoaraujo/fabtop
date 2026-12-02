@@ -1,4 +1,4 @@
-"""Command line entry point: wires the collectors to the live screen."""
+"""Command line entry point: wires collectors (real or demo) to the live screen."""
 
 from __future__ import annotations
 
@@ -47,6 +47,11 @@ def key_pressed() -> str | None:
 
 
 def build_tasks(args: argparse.Namespace, state: State, console: Console) -> dict:
+    if args.demo:
+        from fabtop.demo import Demo
+
+        return Demo(state, seed=args.seed).tasks()
+
     from fabtop import collectors
     from fabtop.fabric import Auth, Fabric
 
@@ -72,7 +77,8 @@ def snapshot(args: argparse.Namespace, state: State, tasks: dict, console: Conso
     with console.status("Collecting…"), ThreadPoolExecutor(4) as pool:
         took = list(pool.map(timed, [kv for kv in tasks.items() if kv[0] != "items"]))
     console.print(render(state, console), height=console.size.height)
-    console.print("[dim]collect time: " + "  ".join(f"{n} {s:.1f}s" for n, s in took) + "[/]")
+    if not args.demo:
+        console.print("[dim]collect time: " + "  ".join(f"{n} {s:.1f}s" for n, s in took) + "[/]")
 
 
 def live(state: State, tasks: dict, console: Console) -> None:
@@ -104,6 +110,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("-w", "--workspace", action="append", default=[],
                     help="only workspaces whose name contains this text (repeatable)")
     ap.add_argument("--once", action="store_true", help="collect once, print one frame and exit")
+    ap.add_argument("--demo", action="store_true", help="synthetic data, no Fabric access needed")
+    ap.add_argument("--seed", type=int, default=7, help="random seed for --demo")
     ap.add_argument("--version", action="version", version=f"fabtop {__version__}")
     args = ap.parse_args(argv)
 
@@ -115,7 +123,7 @@ def main(argv: list[str] | None = None) -> None:
 
     state = State()
     tasks = build_tasks(args, state, console)
-    if not state.workspaces:
+    if not args.demo and not state.workspaces:
         console.print("[red]No workspace found on a Fabric (F SKU) capacity.[/]")
         return
     if args.once:
