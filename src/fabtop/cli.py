@@ -77,7 +77,10 @@ def snapshot(args: argparse.Namespace, state: State, tasks: dict, console: Conso
     with console.status("Collecting…"), ThreadPoolExecutor(4) as pool:
         took = list(pool.map(timed, [kv for kv in tasks.items() if kv[0] != "items"]))
     console.print(render(state, console), height=console.size.height)
-    if not args.demo:
+    if args.svg:
+        console.save_svg(args.svg, title=f"fabtop {__version__}")
+        print(f"SVG saved to {args.svg}")
+    elif not args.demo:
         console.print("[dim]collect time: " + "  ".join(f"{n} {s:.1f}s" for n, s in took) + "[/]")
 
 
@@ -112,6 +115,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--once", action="store_true", help="collect once, print one frame and exit")
     ap.add_argument("--demo", action="store_true", help="synthetic data, no Fabric access needed")
     ap.add_argument("--seed", type=int, default=7, help="random seed for --demo")
+    ap.add_argument("--svg", metavar="PATH", help="with --once: also save the frame as an SVG image")
+    ap.add_argument("--size", metavar="WxH", help="with --once: render at this terminal size, e.g. 200x50")
     ap.add_argument("--version", action="version", version=f"fabtop {__version__}")
     args = ap.parse_args(argv)
 
@@ -119,14 +124,18 @@ def main(argv: list[str] | None = None) -> None:
     if (sys.stdout.encoding or "").lower().replace("-", "") != "utf8" and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    console = Console()
+    console_kwargs = {}
+    if args.size:
+        w, h = (int(x) for x in args.size.lower().split("x"))
+        console_kwargs = {"width": w, "height": h}
+    console = Console(record=bool(args.svg), **console_kwargs)
 
     state = State()
     tasks = build_tasks(args, state, console)
     if not args.demo and not state.workspaces:
         console.print("[red]No workspace found on a Fabric (F SKU) capacity.[/]")
         return
-    if args.once:
+    if args.once or args.svg:
         snapshot(args, state, tasks, console)
     else:
         live(state, tasks, console)
