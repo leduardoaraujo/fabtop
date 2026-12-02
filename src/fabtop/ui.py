@@ -1,4 +1,4 @@
-"""Screen layout: header, four tables and a footer."""
+"""Screen layout: header, btop-style graph row, four tables and a footer."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from fabtop.graph import CYAN_MAGENTA, GREEN_RED, AreaGraph, PairBarChart
 from fabtop.model import FAILED, RECENT_HOURS, State, fmt_dur, fmt_local, is_active
+from fabtop.series import HOUR, bucket_starts, concurrency, hourly_outcomes, per_bucket
 
 STATUS_STYLE = {
     "Failed": "bold red", "Error": "bold red", "Dead": "bold red", "Killed": "red",
@@ -23,6 +25,7 @@ STATUS_STYLE = {
 }
 
 WIDE = 170  # below this many columns the tables stack in one column
+GRAPH_MIN_HEIGHT = 30  # below this many rows the graph row is hidden
 
 
 def styled(status: str) -> Text:
@@ -71,12 +74,50 @@ def sql_table(title: str, rows: list[dict], limit: int, history: bool) -> Panel:
                  border_style="magenta" if not history else "grey50", box=box.ROUNDED)
 
 
+def graph_row(runs: list[dict], minutes: dict, now: datetime, wide: bool) -> Layout:
+    def activity(n: int) -> list[float]:
+        return [float(v) for v in concurrency(runs, now, n)]
+
+    def queries(n: int) -> list[float]:
+        return per_bucket(minutes, now, n)
+
+    def outcomes(n: int) -> list[tuple[float, float]]:
+        return [(float(a), float(b)) for a, b in hourly_outcomes(runs, now, n)]
+
+    def hour_labels(n: int) -> list[str]:
+        hours = [b.astimezone().hour for b in bucket_starts(now, n, HOUR)]
+        return [f"{h:02d}h" if h % 6 == 0 else "" for h in hours]
+
+    running_now = sum(1 for r in runs if is_active(r))
+    peak = max(concurrency(runs, now, 180), default=0)
+    last_hour = sum(int(v) for v in per_bucket(minutes, now, 60))
+    hourly = hourly_outcomes(runs, now, RECENT_HOURS)
+    ok, fail = sum(a for a, _ in hourly), sum(b for _, b in hourly)
+
+    act = Panel(AreaGraph(activity, GREEN_RED),
+                title=f"[bold]Concurrent runs[/] · now [yellow]{running_now}[/] · 3h peak {peak}",
+                title_align="left", border_style="green", box=box.ROUNDED, padding=(0, 1))
+    sql = Panel(AreaGraph(queries, CYAN_MAGENTA),
+                title=f"[bold]SQL queries / min[/] · last hour {last_hour} · ~15 min delay",
+                title_align="left", border_style="blue", box=box.ROUNDED, padding=(0, 1))
+    row = Layout(name="graphs")
+    if not wide:
+        row.split_row(Layout(act), Layout(sql))
+        return row
+    bars = Panel(PairBarChart(outcomes, hour_labels, max_buckets=RECENT_HOURS),
+                 title=f"[bold]Runs per hour[/] · [green]■ ok {ok}[/] [red]■ failed {fail}[/]",
+                 title_align="left", border_style="yellow", box=box.ROUNDED, padding=(0, 1))
+    row.split_row(Layout(act, ratio=5), Layout(sql, ratio=5), Layout(bars, size=RECENT_HOURS * 3 + 8))
+    return row
+
+
 def render(state: State, console: Console, now: datetime | None = None) -> Layout:
     now = now or datetime.now(timezone.utc)
     with state.lock:
         runs = state.jobs + state.livy
         sql_active = list(state.sql_active)
         sql_hist = list(state.sql_slow)
+        minutes = dict(state.sql_minutes)
         errors = dict(state.errors)
         updated = dict(state.updated)
         caps = list(state.capacities)
@@ -95,7 +136,9 @@ def render(state: State, console: Console, now: datetime | None = None) -> Layou
 
     width, height = console.size
     wide = width >= WIDE
-    body_h = height - 5  # minus header (4) and footer (1)
+    min_h = GRAPH_MIN_HEIGHT if wide else GRAPH_MIN_HEIGHT + 14  # stacked tables need more rows
+    graphs_h = (10 if wide else 8) if state.show_graphs and height >= min_h else 0
+    body_h = height - 5 - graphs_h  # minus header (4) and footer (1)
     # explicit panel heights, so each table gets exactly the rows that fit:
     # rows = panel height - 2 borders - 2 header lines
     if wide:
@@ -132,11 +175,15 @@ def render(state: State, console: Console, now: datetime | None = None) -> Layou
         "slow": sql_table(hist_title, sql_hist, per["slow"], True),
     }
     foot = Text.from_markup(
-        " [dim]q quit · l recent/slowest · "
+        " [dim]q quit · l recent/slowest · g graphs · "
         "capacity CU: see the Fabric Capacity Metrics app[/]", overflow="ellipsis")
     foot.no_wrap = True
 
     parts = [Layout(head_panel, size=4)]
+    if graphs_h:
+        graphs = graph_row(runs, minutes, now, wide)
+        graphs.size = graphs_h
+        parts.append(graphs)
     layout = Layout()
     if wide:
         top, bottom = Layout(size=sizes["run"]), Layout(size=sizes["done"])

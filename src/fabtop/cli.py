@@ -89,6 +89,8 @@ def live(state: State, tasks: dict, console: Console) -> None:
                     break
                 if k == "l":
                     state.hist_mode = "slow" if state.hist_mode == "recent" else "recent"
+                if k == "g":
+                    state.show_graphs = not state.show_graphs
                 screen.update(render(state, console))
                 time.sleep(0.25)
     except KeyboardInterrupt:
