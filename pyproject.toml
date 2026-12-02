@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fabtop"
+dynamic = ["version"]
+description = "btop-style live terminal view of a Microsoft Fabric capacity: jobs, Spark, SQL and history graphs."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Luiz Araujo" }]
+requires-python = ">=3.10"
+dependencies = [
+    "rich>=13.7",
+    "requests>=2.31",
+    "pyodbc>=5.0",
+]
+keywords = ["microsoft-fabric", "monitoring", "tui", "terminal", "btop", "data-engineering"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Monitoring",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+fabtop = "fabtop.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "fabtop.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "BLE"]
