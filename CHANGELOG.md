@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `fabtop.exe` for Windows, with Python and every dependency inside, for machines where you cannot install Python or run pip. Each release on GitHub has it attached.
+
 ## 0.4.2
 
 - `--svg` draws in JetBrains Mono, embedded in the file, so the image looks the same on GitHub, PyPI and in any browser. Graph dots, hour bars and duration bars are drawn as shapes, and the image has no window frame.
