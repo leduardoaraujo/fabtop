@@ -255,7 +255,7 @@ def tasks(auth: Auth, fab: Fabric, state: State, cfg=None) -> dict:
     time, so a change in the menu applies on the next round.
     """
     sql_live, sql_hist = SqlCollector(auth), SqlCollector(auth)
-    sql_every = (lambda: cfg.sql_poll_seconds) if cfg else 2
+    sql_every = (lambda: cfg.sql_poll_seconds) if cfg else 5
     jobs_every = (lambda: cfg.jobs_poll_seconds) if cfg else 60
     return {
         "items": (600, lambda: refresh_items(fab, state)),

@@ -64,7 +64,7 @@ class Config:
     layout: str = "auto"  # auto: columns when wide enough; columns; stack
     view: str = "rotate"  # with several profiles: rotate between them, or split the screen
     rotate_seconds: int = 30
-    sql_poll_seconds: int = 2
+    sql_poll_seconds: int = 5
     jobs_poll_seconds: int = 60
     profiles: list[Profile] = field(default_factory=list)
 
