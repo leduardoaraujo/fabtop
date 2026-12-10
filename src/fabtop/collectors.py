@@ -205,28 +205,31 @@ class SqlCollector:
         state.put_active_sql(rows, "; ".join(errs) or None)
 
     def history(self, state: State) -> None:
-        def one(ws: Workspace) -> tuple[list[dict], list[tuple]]:
+        def one(ws: Workspace) -> tuple[list[dict], list[tuple], list[str]]:
             if ws.id not in self.dbs:
                 self.dbs[ws.id] = [r[0] for r in self._run(ws, "select name from sys.databases")
                                    if r[0] not in SYSTEM_DBS]
-            rows, minutes = [], []
+            rows, minutes, problems = [], [], []
             for db in self.dbs[ws.id]:
                 quoted = db.replace("]", "]]")
                 try:
                     found = self._run(ws, self.HISTORY_SQL.format(db=quoted))
                     minutes += self._run(ws, self.PER_MINUTE_SQL.format(db=quoted))
-                except mssql_python.Error:
-                    continue  # database without queryinsights
+                except mssql_python.Error as e:
+                    if not missing_object(e):  # a database without queryinsights is fine; anything else is shown
+                        problems.append(f"{ws.name}/{db}: {short_err(e)}")
+                    continue
                 rows += [{"ws": ws.name, "db": db, "start": start.replace(tzinfo=timezone.utc),
                           "secs": (ms or 0) / 1000, "login": login, "status": status,
                           "dsid": (dsid or "").lower() or None, "text": (text or "").strip()}
                          for dsid, start, ms, login, status, text in found]
-            return rows, minutes
+            return rows, minutes, problems
 
         results, errs = self._each_workspace(state, one)
         rows, per_minute = [], {}
-        for found, minutes in results:
+        for found, minutes, problems in results:
             rows += found
+            errs += problems
             for m, n, ms in minutes:
                 key = m.replace(tzinfo=timezone.utc)
                 count, total = per_minute.get(key, (0, 0.0))
@@ -238,6 +241,11 @@ class SqlCollector:
             state.sql_minutes = per_minute
             state.insights_mark = marks
         state.put("sql_slow", rows, "; ".join(errs) or None)
+
+
+def missing_object(e: Exception) -> bool:
+    """True for SQL Server error 208, 'Invalid object name': here, a database without queryinsights."""
+    return "invalid object name" in str(e).lower()
 
 
 def tasks(auth: Auth, fab: Fabric, state: State, cfg=None) -> dict:
