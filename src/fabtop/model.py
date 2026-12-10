@@ -2,7 +2,8 @@
 
 A run (job instance or Spark session) is a dict with the keys
 src, kind, ws, item, status, invoke, start, end, error.
-A SQL row is a dict with ws, db, status/start, secs, login, text.
+A SQL row is a dict with ws, db, status/start, secs, login, text, and dsid
+(the distributed statement id, shared by sys.dm_exec_requests and queryinsights).
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 import re
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 JOB_ACTIVE = {"NotStarted", "InProgress"}
 LIVY_DONE = {"Succeeded", "Failed", "Cancelled", "Dead", "Killed", "Error", "Success", "Completed"}
@@ -40,10 +41,28 @@ class State:
     sql_slow: list[dict] = field(default_factory=list)
     # minute (UTC, floored) -> (query count, total elapsed ms), from queryinsights
     sql_minutes: dict[datetime, tuple[int, float]] = field(default_factory=dict)
+    # queries seen finishing in the live samples, before queryinsights has them
+    sql_live: list[dict] = field(default_factory=list)
+    # workspace -> newest start_time in queryinsights; live rows after it are not logged there yet
+    insights_mark: dict[str, datetime] = field(default_factory=dict)
+    phase: str = ""  # "connecting…" etc. while a profile starts; empty once running
     updated: dict[str, datetime] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
     hist_mode: str = "recent"  # "recent" or "slow", toggled with the l key
     show_graphs: bool = True  # toggled with the g key
+
+    def __post_init__(self) -> None:
+        self._live = LiveQueries()
+
+    def put_active_sql(self, rows: list[dict], error: str | None = None, now: datetime | None = None) -> None:
+        """Store a sample of running requests and turn the ones that ended into live history."""
+        if rows is None:
+            self.put("sql_active", None, error)
+            return
+        finished = self._live.update(rows, now or datetime.now(timezone.utc))
+        with self.lock:
+            self.sql_live = finished
+        self.put("sql_active", rows, error)
 
     def put(self, key: str, value, error: str | None = None) -> None:
         with self.lock:
@@ -54,6 +73,37 @@ class State:
                 self.errors[key] = error
             else:
                 self.errors.pop(key, None)
+
+
+class LiveQueries:
+    """Follows running SQL requests across samples; a request that disappears has finished.
+
+    This shows a finished query seconds after it ends, while queryinsights logs it minutes later.
+    Its duration is the last elapsed time seen, so it can be short by up to one sample interval,
+    and a query that starts and ends between two samples is never seen.
+    """
+
+    KEEP = timedelta(hours=1)
+
+    def __init__(self) -> None:
+        self.running: dict[object, dict] = {}
+        self.done: list[dict] = []
+
+    @staticmethod
+    def key(row: dict) -> object:
+        return row.get("dsid") or (row["ws"], row.get("sid"), row.get("start"), row.get("text"))
+
+    def update(self, rows: list[dict], now: datetime) -> list[dict]:
+        current = {self.key(r): r for r in rows}
+        for key, r in self.running.items():
+            if key not in current:
+                start = r.get("start") or now - timedelta(seconds=r["secs"])
+                self.done.append({"ws": r["ws"], "db": r.get("db"), "start": start, "secs": r["secs"],
+                                  "login": r.get("login"), "status": "Finished", "text": r.get("text", ""),
+                                  "dsid": r.get("dsid"), "live": True})
+        self.running = current
+        self.done = [r for r in self.done if r["start"] >= now - self.KEEP]
+        return list(self.done)
 
 
 def is_active(run: dict) -> bool:

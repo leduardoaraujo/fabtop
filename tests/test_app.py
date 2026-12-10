@@ -1,0 +1,142 @@
+import io
+from datetime import datetime, timedelta, timezone
+
+from rich.console import Console
+
+from fabtop import keys
+from fabtop.app import App, Session
+from fabtop.config import PANELS, Config, Profile
+from fabtop.model import LiveQueries, State
+from fabtop.ui import frame, merged_history
+
+NOW = datetime(2026, 12, 10, 13, 0, tzinfo=timezone.utc)
+
+
+def demo_app(n=2, **cfg) -> App:
+    config = Config(**cfg)
+    sessions = [Session(name, config, demo_seed=i) for i, name in enumerate(["Contoso", "Fabrikam", "Northwind"][:n])]
+    for s in sessions:
+        s.connect()
+    return App(sessions, config, save=lambda: None)
+
+
+def text_of(renderable, width=200, height=50) -> str:
+    out = io.StringIO()
+    Console(file=out, width=width, height=height, color_system=None).print(renderable, height=height)
+    return out.getvalue()
+
+
+def test_config_round_trip(tmp_path):
+    path = tmp_path / "config.json"
+    cfg = Config(theme="ocean", layout="stack", view="split",
+                 profiles=[Profile("GAV", account="a@b.com", capacities=["f64"])])
+    cfg.panels["runs"] = False
+    cfg.save(path)
+    back = Config.load(path)
+    assert back.theme == "ocean" and back.layout == "stack" and back.view == "split"
+    assert back.panels["runs"] is False and back.panels["running"] is True
+    assert back.profiles == cfg.profiles
+
+
+def test_config_ignores_a_broken_file(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{not json", encoding="utf-8")
+    assert Config.load(path) == Config()
+
+
+def test_live_queries_record_a_request_when_it_disappears():
+    live = LiveQueries()
+    row = {"ws": "w", "db": "d", "sid": 1, "status": "running", "secs": 5.0, "login": "x",
+           "start": NOW, "dsid": "abc", "text": "select 1"}
+    assert live.update([row], NOW) == []
+    assert live.update([dict(row, secs=9.0)], NOW + timedelta(seconds=2)) == []
+    done = live.update([], NOW + timedelta(seconds=4))
+    assert len(done) == 1 and done[0]["secs"] == 9.0 and done[0]["live"]
+
+
+def test_merged_history_drops_live_rows_queryinsights_already_has():
+    logged = [{"ws": "w", "dsid": "a", "start": NOW}]
+    live = [{"ws": "w", "dsid": "a", "start": NOW, "live": True},  # same statement
+            {"ws": "w", "dsid": "b", "start": NOW - timedelta(minutes=1), "live": True},  # older than the mark
+            {"ws": "w", "dsid": "c", "start": NOW + timedelta(minutes=1), "live": True}]  # not logged yet
+    merged = merged_history(logged, live, {"w": NOW})
+    assert [r["dsid"] for r in merged] == ["a", "c"]
+
+
+def test_panels_can_be_hidden():
+    app = demo_app(1)
+    for panel in PANELS:
+        app.cfg.panels[panel] = False
+    app.cfg.panels["running"] = True
+    text = text_of(app.render(Console(width=200, height=50)))
+    assert "Running now" in text
+    assert "Active SQL" not in text and "Concurrent runs" not in text
+
+
+def test_every_theme_renders():
+    from fabtop.theme import THEMES
+
+    state = State()
+    from fabtop.demo import Demo
+
+    Demo(state, seed=1)
+    for name in THEMES:
+        assert "Running now" in text_of(frame(state, 160, 45, cfg=Config(theme=name)), 160, 45)
+
+
+def test_rotation_and_keys():
+    app = demo_app(3, rotate_seconds=10)
+    assert app.current.name == "Contoso"
+    app.handle(keys.TAB)
+    assert app.current.name == "Fabrikam"
+    app.handle("3")
+    assert app.current.name == "Northwind"
+    app.last_switch -= 11
+    app.tick()
+    assert app.current.name == "Contoso"
+    app.handle("p")
+    app.last_switch -= 11
+    app.tick()
+    assert app.current.name == "Contoso"  # paused
+    assert app.handle("q") is False
+
+
+def test_split_view_shows_every_fabric():
+    app = demo_app(3, view="split")
+    text = text_of(app.render(Console(width=200, height=60)), 200, 60)
+    assert all(name in text for name in ("Contoso", "Fabrikam", "Northwind"))
+
+
+def test_menu_changes_settings():
+    app = demo_app(2)
+    app.handle("m")
+    assert app.menu.open
+    assert "settings" in text_of(app.render(Console(width=200, height=50)))
+    app.handle(keys.RIGHT)  # first item: theme
+    assert app.cfg.theme != "default"
+    for _ in range(3):
+        app.handle(keys.DOWN)  # layout, then the first panel toggles
+    app.handle(keys.ENTER)
+    assert app.cfg.panels["graph_sql"] is False
+    app.handle(keys.ESC)
+    assert not app.menu.open
+
+
+def test_a_failing_connect_shows_an_error_instead_of_loading_forever():
+    import threading
+
+    session = Session("Broken", Config())
+
+    def boom():
+        raise ImportError("No module named 'mssql_python'")
+
+    session.connect = boom
+    stop = threading.Event()
+    session.start(stop)
+    for _ in range(100):
+        if "setup" in session.state.errors:
+            break
+        threading.Event().wait(0.01)
+    stop.set()
+    assert "mssql_python" in session.state.errors["setup"]
+    assert not session.state.phase.endswith("…")

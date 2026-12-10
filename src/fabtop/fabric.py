@@ -21,7 +21,8 @@ APP_NAME = "fabtop"  # tags our own SQL sessions so they are hidden from the lis
 SQL_COPT_SS_ACCESS_TOKEN = 1256  # ODBC pre-connect attribute for an Entra access token
 
 HOME = Path(os.environ.get("FABTOP_HOME") or Path.home() / ".fabtop")
-LOGIN_FILE = HOME / "login.json"  # which account `fabtop login` signed in; the tokens live in the OS cache
+LOGIN_FILE = HOME / "login.json"  # the default account of `fabtop login`; the tokens live in the OS cache
+LOGINS_DIR = HOME / "logins"  # one file per account signed in, for profiles that name an account
 
 
 class NotSignedIn(Exception):
@@ -49,46 +50,93 @@ def _account_from_token(token: str) -> str:
     return claims.get("upn") or claims.get("preferred_username") or claims.get("unique_name") or "?"
 
 
-def login(device_code: bool = False, tenant: str | None = None) -> str:
-    """Sign in to Microsoft in the browser (or with a device code) and remember the account."""
+def _account_file(account: str) -> Path:
+    return LOGINS_DIR / (account.strip().lower().replace("/", "_").replace("\\", "_") + ".json")
+
+
+def login(device_code: bool = False, tenant: str | None = None, account: str | None = None,
+          default: bool = True) -> str:
+    """Sign in to Microsoft in the browser (or with a device code) and remember the account.
+
+    `account` pre-fills the e-mail on the sign-in page. Every account is saved for profiles;
+    with `default`, it also becomes the account used when no profile names one.
+    """
     from azure.identity import DeviceCodeCredential, InteractiveBrowserCredential
 
     kwargs = {"cache_persistence_options": _token_cache()}
     if tenant:
         kwargs["tenant_id"] = tenant
+    if account and not device_code:
+        kwargs["login_hint"] = account
     cls = DeviceCodeCredential if device_code else InteractiveBrowserCredential
     record = cls(**kwargs).authenticate(scopes=[_scope(RES_FABRIC)])
-    HOME.mkdir(parents=True, exist_ok=True)
-    LOGIN_FILE.write_text(record.serialize(), encoding="utf-8")
+    LOGINS_DIR.mkdir(parents=True, exist_ok=True)
+    _account_file(record.username).write_text(record.serialize(), encoding="utf-8")
+    if default or not LOGIN_FILE.exists():
+        LOGIN_FILE.write_text(record.serialize(), encoding="utf-8")
     return record.username
 
 
-def logout() -> bool:
-    """Forget the account saved by `fabtop login`. Returns False if there was none."""
-    if not LOGIN_FILE.exists():
-        return False
-    LOGIN_FILE.unlink()
-    return True
+def accounts() -> list[str]:
+    """E-mails of the accounts saved by `fabtop login`."""
+    from azure.identity import AuthenticationRecord
+
+    files = sorted(LOGINS_DIR.glob("*.json")) if LOGINS_DIR.exists() else []
+    out: list[str] = []
+    for f in [LOGIN_FILE, *files]:
+        try:
+            user = AuthenticationRecord.deserialize(f.read_text(encoding="utf-8")).username
+        except (OSError, ValueError, KeyError):
+            continue
+        if user.lower() not in (u.lower() for u in out):
+            out.append(user)
+    return out
 
 
-def saved_credential():
-    """The credential of `fabtop login`, or None. It never prompts: an expired login raises instead."""
+def logout(account: str | None = None) -> bool:
+    """Forget one saved account, or the default one. Returns False if there was nothing to forget."""
+    files = [_account_file(account)] if account else [LOGIN_FILE]
+    if not account and LOGIN_FILE.exists():
+        files.append(_account_file(_record_user(LOGIN_FILE)))
+    found = False
+    for f in files:
+        if f.exists():
+            f.unlink()
+            found = True
+    return found
+
+
+def _record_user(path: Path) -> str:
+    from azure.identity import AuthenticationRecord
+
+    return AuthenticationRecord.deserialize(path.read_text(encoding="utf-8")).username
+
+
+def saved_credential(account: str | None = None):
+    """The credential of a `fabtop login`, or None. It never prompts: an expired login raises instead."""
     from azure.identity import AuthenticationRecord, InteractiveBrowserCredential
 
-    if not LOGIN_FILE.exists():
+    path = _account_file(account) if account else LOGIN_FILE
+    is_default = LOGIN_FILE.exists() and _record_user(LOGIN_FILE).lower() == (account or "").strip().lower()
+    if account and not path.exists() and is_default:
+        path = LOGIN_FILE  # the default account, signed in before per-account files existed
+    if not path.exists():
         return None
-    record = AuthenticationRecord.deserialize(LOGIN_FILE.read_text(encoding="utf-8"))
+    record = AuthenticationRecord.deserialize(path.read_text(encoding="utf-8"))
     return InteractiveBrowserCredential(authentication_record=record, cache_persistence_options=_token_cache(),
                                         disable_automatic_authentication=True)
 
 
-def sign_in() -> Auth:
-    """Use the saved `fabtop login`, else an existing `az login`. Raises NotSignedIn if neither works."""
+def sign_in(account: str | None = None, tenant: str | None = None) -> Auth:
+    """Use a saved `fabtop login` (the given account, or the default one), else an existing `az login`.
+
+    Raises NotSignedIn if none works. An account named by a profile must have its own `fabtop login`.
+    """
     from azure.identity import AzureCliCredential
 
-    candidates = [saved_credential()]
-    if shutil.which("az"):
-        candidates.append(AzureCliCredential(process_timeout=30))
+    candidates = [saved_credential(account)]
+    if not account and shutil.which("az"):
+        candidates.append(AzureCliCredential(process_timeout=30, **({"tenant_id": tenant} if tenant else {})))
     for credential in candidates:
         if credential is None:
             continue

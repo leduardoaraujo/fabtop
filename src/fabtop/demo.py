@@ -42,7 +42,7 @@ QUERIES = [
     "DELETE FROM bronze.web_events WHERE event_date < DATEADD(day, -90, GETDATE())",
     "SELECT * FROM gold.vw_churn_scores WHERE score > 0.8",
 ]
-LAG = timedelta(minutes=15)  # queryinsights delay, reproduced so the demo looks like the real thing
+LAG = timedelta(minutes=4)  # queryinsights delay, reproduced so the demo looks like the real thing
 
 
 def load(local_hour: float) -> float:
@@ -53,12 +53,14 @@ def load(local_hour: float) -> float:
 
 
 class Demo:
-    def __init__(self, state: State, seed: int = 7, now: datetime | None = None) -> None:
+    def __init__(self, state: State, seed: int = 7, now: datetime | None = None, tenant: str = "Contoso") -> None:
         self.state = state
         self.rng = random.Random(seed)
         now = now or datetime.now(timezone.utc)
-        state.user = "demo@contoso.com"
-        state.capacities = [{"id": "demo", "displayName": "contoso-f64", "sku": "F64", "state": "Active"}]
+        slug = tenant.lower().replace(" ", "")
+        state.user = f"demo@{slug}.com"
+        state.capacities = [{"id": "demo", "displayName": f"{slug}-f64", "sku": "F64", "state": "Active"}]
+        self.ended: list[dict] = []  # live queries that finished, logged in history once LAG has passed
         state.workspaces = {f"ws{i}": Workspace(f"ws{i}", name) for i, name in enumerate(WORKSPACES)}
         self.runs: list[dict] = []
         self.active_sql: list[dict] = []
@@ -122,7 +124,7 @@ class Demo:
     def _query(self, start: datetime, secs: float) -> dict:
         return {"ws": self.rng.choice(WORKSPACES[:4]), "db": self.rng.choice(DATABASES), "start": start,
                 "secs": secs, "login": self.rng.choice(LOGINS), "status": "Succeeded",
-                "text": self.rng.choice(QUERIES)}
+                "text": self.rng.choice(QUERIES), "dsid": f"{self.rng.getrandbits(128):032x}"}
 
     def _seed_sql(self, now: datetime) -> None:
         t = floor_time(now - timedelta(hours=4), MINUTE)
@@ -132,13 +134,19 @@ class Demo:
             self.minutes[t] = (n, n * self.rng.uniform(600, 2500))
             t += MINUTE
         for _ in range(40):
-            start = now - timedelta(minutes=self.rng.uniform(15, 60))
+            start = now - timedelta(minutes=self.rng.uniform(LAG.total_seconds() / 60, 60))
             secs = self.rng.expovariate(1 / 4) if self.rng.random() < 0.85 else self.rng.uniform(60, 900)
             self.history.append(self._query(start, secs))
 
     def tick_sql(self, now: datetime | None = None) -> None:
         now = now or datetime.now(timezone.utc)
-        self.active_sql = [q for q in self.active_sql if q["_start"] + timedelta(seconds=q["_dur"]) > now]
+        still = []
+        for q in self.active_sql:
+            if q["_start"] + timedelta(seconds=q["_dur"]) > now:
+                still.append(q)
+            else:
+                self.ended.append(dict(q, secs=q["_dur"], status="Succeeded"))
+        self.active_sql = still
         if self.rng.random() < 0.5 * load(now.astimezone().hour):
             dur = self.rng.expovariate(1 / 15) if self.rng.random() < 0.8 else self.rng.uniform(90, 700)
             q = self._query(now, 0)
@@ -147,7 +155,7 @@ class Demo:
         rows = []
         for q in self.active_sql:
             rows.append(dict(q, secs=(now - q["_start"]).total_seconds()))
-        self.state.put("sql_active", sorted(rows, key=lambda r: -r["secs"]))
+        self.state.put_active_sql(sorted(rows, key=lambda r: -r["secs"]), now=now)
 
     def tick_history(self, now: datetime | None = None) -> None:
         now = now or datetime.now(timezone.utc)
@@ -157,10 +165,18 @@ class Demo:
             n = max(0, round(self.rng.gauss(lam, math.sqrt(lam))))
             self.minutes[visible] = (n, n * self.rng.uniform(600, 2500))
             self.history.append(self._query(visible, self.rng.expovariate(1 / 4)))
+        logged = [q for q in self.ended if q["_start"] + timedelta(seconds=q["_dur"]) <= now - LAG]
+        self.ended = [q for q in self.ended if q not in logged]
+        self.history += [{k: v for k, v in q.items() if not k.startswith("_")} for q in logged]
         hour_ago = now - timedelta(hours=1)
         self.history = [q for q in self.history if q["start"] >= hour_ago]
+        marks: dict[str, datetime] = {}
+        for q in self.history:
+            if q["start"] <= now - LAG:
+                marks[q["ws"]] = max(marks.get(q["ws"], q["start"]), q["start"])
         with self.state.lock:
             self.state.sql_minutes = dict(self.minutes)
+            self.state.insights_mark = marks
         self.state.put("sql_slow", list(self.history))
 
     def tasks(self) -> dict:
