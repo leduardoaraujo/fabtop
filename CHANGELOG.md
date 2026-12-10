@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
-- `fabtop.exe` for Windows, with Python and every dependency inside, for machines where you cannot install Python or run pip. Each release on GitHub has it attached.
 - Minimal style: no borders or badges, one accent color and red only for failures. Small bar graphs in one row; failed runs listed first, with the reason. Same panels, keys and themes as the classic style. Pick it in the menu (key `m`, *Style*) or with `--style minimal` for one run.
+- `fabtop.exe` for Windows, with Python and every dependency inside, for machines where you cannot install Python or run pip. Each release on GitHub has it attached.
 - README and PyPI: the logo is drawn in the teal gradient of the `ocean` theme.
 
 ## 0.4.2
