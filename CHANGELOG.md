@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Minimal style: no borders or badges, one accent color and red only for failures. Small bar graphs in one row; failed runs listed first, with the reason. Same panels, keys and themes as the classic style. Pick it in the menu (key `m`, *Style*) or with `--style minimal` for one run.
+
 ## 0.4.1
 
 - SQL errors on one database (no permission, paused, timeout) now show in the header. Before, that database was skipped without a word and looked empty. Databases without `queryinsights` are still skipped quietly.

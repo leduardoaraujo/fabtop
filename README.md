@@ -15,7 +15,8 @@
 - **Active SQL**: requests executing right now on every workspace's warehouse or SQL endpoint, with login, elapsed time and statement.
 - **Runs, last 24h**: finished runs, with failures in red and the failure reason.
 - **Recent / slowest queries**: the last hour, sortable by time or by duration. Queries appear seconds after they finish (marked ◉), before `queryinsights` logs them.
-- **Settings menu** (key `m`): color theme, which panels to show, layout and refresh rates, saved between runs.
+- **Two styles.** `classic`, with btop-style panels and Braille graphs, or `minimal`: no borders or badges, one accent color, red only for failures.
+- **Settings menu** (key `m`): style, color theme, which panels to show, layout and refresh rates, saved between runs.
 - **Several Fabrics at once.** Watch other accounts, tenants or capacities, rotating between them on a timer or with the screen split.
 - **Sign in once.** `fabtop login` opens the Microsoft sign-in page; an existing `az login` works too. fabtop sees exactly what your account can see.
 - **Demo mode.** Run it without any Fabric access.
@@ -53,6 +54,7 @@ fabtop                         # every workspace on Fabric (F SKU) capacities
 fabtop -w PRD -w Finance       # only workspaces whose name contains these words
 fabtop -p GAV                  # only this profile (see below)
 fabtop --theme ocean           # a theme for this run only
+fabtop --style minimal         # the minimal style for this run only
 fabtop --demo                  # synthetic data, no Fabric access needed
 fabtop --demo 3                # three fake Fabrics, to try rotation and split view
 fabtop --once                  # print one frame and exit
@@ -75,8 +77,9 @@ In the menu, `↑` `↓` move, `←` `→` change a value, `enter` toggles and `
 
 The menu changes these, and saves them in `~/.fabtop/config.json`:
 
+- **Style**: `classic` or `minimal`. Minimal has the same panels and keys, with small bar graphs in one row and failed runs listed first.
 - **Theme**: `default`, `ocean`, `forest`, `dusk`, `mono`, `high-contrast`, and `light` for terminals with a light background.
-- **Layout**: `auto` puts the tables in two columns from 170 terminal columns; `columns` and `stack` force one or the other.
+- **Layout**: `auto` puts the tables in two columns from 170 terminal columns (140 in the minimal style); `columns` and `stack` force one or the other.
 - **Panels**: each graph and table can be hidden. The rest takes the space.
 - **Refresh**: how often Active SQL is sampled (1 to 10 s) and jobs are read (30 s to 5 min).
 
@@ -124,6 +127,7 @@ src/fabtop/
   series.py      runs and aggregates into evenly spaced time series
   graph.py       Braille area graphs and bar charts as Rich renderables
   ui.py          layout and tables
+  minimal.py     the minimal style
 ```
 
 ## Limits
