@@ -213,5 +213,5 @@ class App:
                                   with_footer=False), size=sizes[str(i)])
                      for i, s in enumerate(self.sessions)]
         layout = Layout()
-        layout.split_column(*parts, Layout(footer(theme, True, False), size=1))
+        layout.split_column(*parts, Layout(footer(theme, True, False, self.cfg.style), size=1))
         return layout

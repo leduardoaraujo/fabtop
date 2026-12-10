@@ -3,9 +3,12 @@ import io
 import pytest
 from rich.console import Console
 
+from fabtop.config import Config
 from fabtop.demo import Demo
+from fabtop.minimal import bars, columns, resample
 from fabtop.model import State
-from fabtop.ui import render
+from fabtop.theme import DEFAULT
+from fabtop.ui import frame, render
 
 
 @pytest.mark.parametrize("size", [(200, 52), (120, 40), (100, 24)])
@@ -48,3 +51,33 @@ def test_graph_row_hidden_on_short_terminals_and_by_toggle():
     state.show_graphs = False
     console.print(render(state, console), height=52)
     assert "Concurrent runs" not in out.getvalue()
+
+
+@pytest.mark.parametrize("size", [(200, 52), (160, 44), (120, 40), (100, 24), (80, 16)])
+@pytest.mark.parametrize("graphs", [True, False])
+def test_minimal_frame_fills_the_screen_at_any_size(size, graphs):
+    state = State()
+    Demo(state, seed=1)
+    state.show_graphs = graphs
+    out = io.StringIO()
+    console = Console(file=out, width=size[0], height=size[1], color_system=None)
+    console.print(frame(state, *size, cfg=Config(style="minimal")), height=size[1])
+    text = out.getvalue()
+    assert "fabtop" in text and "RUNNING NOW" in text
+    assert ("runs · 3h" in text) == (graphs and size[1] >= 40)
+    assert len(text.splitlines()) == size[1]
+
+
+def test_resample_keeps_the_peak_of_each_slice():
+    assert resample([0, 9, 0, 0, 1, 0], 3) == [9, 0, 1]
+    assert resample([], 2) == [0.0, 0.0]
+
+
+def test_few_values_get_one_spaced_bar_each():
+    assert columns([1.0, 2.0], 6) == [1.0, 1.0, None, 2.0, 2.0, None]
+
+
+def test_bars_mark_flagged_columns_and_show_a_baseline():
+    top, bottom = bars([0.0, 4.0], 2, DEFAULT, flags=[False, True])
+    assert bottom.plain == "▁█" and top.plain == " █"
+    assert DEFAULT.fail in str(bottom.spans[-1].style)

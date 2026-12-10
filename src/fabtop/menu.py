@@ -1,4 +1,4 @@
-"""The settings menu (key m): theme, layout, panels, profiles view and refresh rates.
+"""The settings menu (key m): style, theme, layout, panels, profiles view and refresh rates.
 
 Every change applies at once and is saved to the config file.
 """
@@ -16,7 +16,7 @@ from rich.table import Table
 from rich.text import Text
 
 from fabtop import keys
-from fabtop.config import JOBS_POLL_CHOICES, LAYOUTS, PANELS, ROTATE_CHOICES, SQL_POLL_CHOICES, VIEWS, Config
+from fabtop.config import JOBS_POLL_CHOICES, LAYOUTS, PANELS, ROTATE_CHOICES, SQL_POLL_CHOICES, STYLES, VIEWS, Config
 from fabtop.logo import HEIGHT as LOGO_HEIGHT
 from fabtop.logo import logo
 from fabtop.theme import THEMES, Theme
@@ -57,6 +57,7 @@ class Menu:
 
         out = [
             Item("Appearance", str, section=True),
+            Item("Style", lambda: cfg.style, setter("style", STYLES)),
             Item("Theme", lambda: cfg.theme, setter("theme", THEMES)),
             Item("Layout", lambda: cfg.layout, setter("layout", LAYOUTS)),
             Item("Panels", str, section=True),
