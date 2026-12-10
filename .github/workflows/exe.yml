@@ -1,0 +1,33 @@
+name: Windows exe
+
+# Builds fabtop.exe, one file with Python inside, for machines where pip is not an option.
+# Runs on pull requests that touch the packaging, by hand (Actions > Windows exe > Run workflow),
+# and from the release workflow, which attaches the exe to the GitHub release.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "pyproject.toml"
+      - ".github/workflows/exe.yml"
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install . pyinstaller
+      - run: python packaging/build_exe.py
+      - name: Check the exe
+        run: |
+          dist/fabtop.exe --version
+          dist/fabtop.exe --check-bundle
+          dist/fabtop.exe --demo --once --size 120x30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fabtop-exe
+          path: dist/fabtop.exe
