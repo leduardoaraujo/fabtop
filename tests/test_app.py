@@ -194,3 +194,20 @@ def test_history_shows_database_errors_but_not_missing_queryinsights():
     error = state.errors["sql_slow"]
     assert "Sales/paused" in error
     assert "no_insights" not in error
+
+
+def test_svg_export_embeds_the_font_and_draws_graphs_as_shapes():
+    from fabtop import svg
+    from fabtop.demo import Demo
+
+    state = State()
+    now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    demo = Demo(state, seed=1, now=now)
+    demo.tick_runs(now)
+    demo.tick_sql(now)
+    demo.tick_history(now)
+    console = Console(width=160, height=46)
+    image = svg.export(console, frame(state, 160, 46, now=now), 160, 46)
+    assert image.count("@font-face") == 2 and "font/woff2;base64," in image
+    assert 'stroke-linecap="round"' in image  # braille graph dots
+    assert not any(0x2800 <= ord(c) <= 0x28FF for c in image)

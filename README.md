@@ -157,4 +157,4 @@ The `Release` workflow builds the package and publishes it to PyPI with trusted 
 
 ## License
 
-MIT
+MIT. Exported SVG images use [JetBrains Mono](https://www.jetbrains.com/lp/mono/), embedded under the SIL Open Font License 1.1 (`src/fabtop/fonts/OFL.txt`).

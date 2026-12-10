@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from rich.console import Console
 from rich.live import Live
 
-from fabtop import __version__, keys
+from fabtop import __version__, keys, svg
 from fabtop.app import App, Session
 from fabtop.config import STYLES, Config, Profile
 from fabtop.model import short_err
@@ -147,11 +147,17 @@ def snapshot(args: argparse.Namespace, app: App, console: Console) -> None:
 
     with console.status("Collecting…"), ThreadPoolExecutor(4) as pool:
         took = list(pool.map(collect, app.sessions))
-    console.print(app.render(console), height=console.size.height)
     if args.svg:
-        console.save_svg(args.svg, title=f"fabtop {__version__}")
+        light = app.cfg.theme == "light"
+        image = svg.export(console, app.render(console), console.size.width, console.size.height,
+                           bg="#ffffff" if light else "#0f1117", fg="#262626" if light else "#c9d1d9",
+                           title=f"fabtop {__version__}")
+        with open(args.svg, "w", encoding="utf-8") as f:
+            f.write(image)
         print(f"SVG saved to {args.svg}")
-    elif not args.demo:
+        return
+    console.print(app.render(console), height=console.size.height)
+    if not args.demo:
         times = "  ".join(f"{n} {s:.1f}s" for found in took for n, s in found)
         console.print(f"[dim]collect time: {times}[/]")
 
@@ -224,7 +230,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.size:
         w, h = (int(x) for x in args.size.lower().split("x"))
         console_kwargs = {"width": w, "height": h}
-    console = Console(record=bool(args.svg), **console_kwargs)
+    console = Console(**console_kwargs)
 
     cfg = Config.load()
     save = cfg.save
