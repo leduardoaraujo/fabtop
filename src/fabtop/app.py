@@ -48,6 +48,8 @@ class Session:
         self.auth = auth
         self.demo_seed = demo_seed
         self.state = State()
+        if demo_seed is None:
+            self.state.phase = "connecting…"  # loading screen from the first frame, not an empty dashboard
         self.tasks: dict = {}
 
     def connect(self) -> bool:
