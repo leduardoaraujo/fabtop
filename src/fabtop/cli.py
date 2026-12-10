@@ -1,4 +1,4 @@
-"""Command line entry point: wires collectors (real or demo) to the live screen."""
+"""Command line entry point: sign-in and profile commands, and the live screen."""
 
 from __future__ import annotations
 
@@ -11,114 +11,19 @@ from concurrent.futures import ThreadPoolExecutor
 from rich.console import Console
 from rich.live import Live
 
-from fabtop import __version__
-from fabtop.model import State, short_err
-from fabtop.ui import render
+from fabtop import __version__, keys
+from fabtop.app import App, Session
+from fabtop.config import Config, Profile
+from fabtop.model import short_err
+
+DEMO_TENANTS = ["Contoso", "Fabrikam", "Northwind", "Tailspin", "Woodgrove"]  # Microsoft's fictional companies
 
 
-def loop(name: str, every: float, fn, state: State, stop: threading.Event) -> None:
-    """Call fn every `every` seconds until stopped; errors go to the header instead of crashing."""
-    from fabtop.fabric import RateLimited
-
-    while not stop.is_set():
-        wait = every
-        try:
-            fn()
-        except RateLimited as e:
-            state.put(name, None, f"rate limited, retry in {e.retry_after:.0f}s")
-            wait = max(every, e.retry_after)
-        except Exception as e:  # noqa: BLE001 - keep the screen alive, show the error
-            state.put(name, None, short_err(e))
-        stop.wait(wait)
-
-
-def key_pressed() -> str | None:
-    if sys.platform == "win32":
-        import msvcrt
-
-        if msvcrt.kbhit():
-            return msvcrt.getwch()
-        return None
-    import select
-
-    if select.select([sys.stdin], [], [], 0)[0]:
-        return sys.stdin.read(1)
-    return None
-
-
-def build_tasks(args: argparse.Namespace, state: State, console: Console) -> dict:
-    if args.demo:
-        from fabtop.demo import Demo
-
-        return Demo(state, seed=args.seed).tasks()
-
-    from fabtop import collectors
-    from fabtop.fabric import Fabric, NotSignedIn, sign_in
-
-    try:
-        auth = sign_in()
-    except NotSignedIn:
-        console.print("Not signed in to Microsoft yet. Opening the browser to sign in…")
-        if not run_login(console, device_code=False, tenant=None):
-            sys.exit(1)
-        auth = sign_in()
-    fab = Fabric(auth)
-    with console.status("Reading capacities and workspaces…"):
-        state.user = auth.user()
-        collectors.discover(fab, state, args.workspace)
-    return collectors.tasks(auth, fab, state)
-
-
-def snapshot(args: argparse.Namespace, state: State, tasks: dict, console: Console) -> None:
-    """--once: run every collector one time in parallel and print one frame."""
-    def timed(item):
-        name, (_, fn) = item
-        t0 = time.time()
-        try:
-            fn()
-        except Exception as e:  # noqa: BLE001
-            state.put(name, None, short_err(e))
-        return name, time.time() - t0
-
-    with console.status("Collecting…"), ThreadPoolExecutor(4) as pool:
-        took = list(pool.map(timed, [kv for kv in tasks.items() if kv[0] != "items"]))
-    console.print(render(state, console), height=console.size.height)
-    if args.svg:
-        console.save_svg(args.svg, title=f"fabtop {__version__}")
-        print(f"SVG saved to {args.svg}")
-    elif not args.demo:
-        console.print("[dim]collect time: " + "  ".join(f"{n} {s:.1f}s" for n, s in took) + "[/]")
-
-
-def live(state: State, tasks: dict, console: Console) -> None:
-    stop = threading.Event()
-    for name, (every, fn) in tasks.items():
-        first_wait = every if name == "items" else 0
-        threading.Thread(target=lambda n=name, e=every, f=fn, w=first_wait: (stop.wait(w), loop(n, e, f, state, stop)),
-                         daemon=True).start()
-    try:
-        with Live(render(state, console), console=console, screen=True, refresh_per_second=4) as screen:
-            while True:
-                k = (key_pressed() or "").lower()
-                if k == "q":
-                    break
-                if k == "l":
-                    state.hist_mode = "slow" if state.hist_mode == "recent" else "recent"
-                if k == "g":
-                    state.show_graphs = not state.show_graphs
-                screen.update(render(state, console))
-                time.sleep(0.25)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        stop.set()
-
-
-def run_login(console: Console, device_code: bool, tenant: str | None) -> bool:
+def run_login(console: Console, device_code: bool, tenant: str | None, account: str | None = None) -> bool:
     from fabtop.fabric import login
 
     try:
-        user = login(device_code=device_code, tenant=tenant)
+        user = login(device_code=device_code, tenant=tenant, account=account, default=account is None)
     except Exception as e:  # noqa: BLE001 - show why sign-in failed, without a traceback
         console.print(f"[red]Sign-in failed:[/] {short_err(e)}")
         if not device_code:
@@ -128,43 +33,187 @@ def run_login(console: Console, device_code: bool, tenant: str | None) -> bool:
     return True
 
 
-def account(argv: list[str]) -> None:
+def account_command(argv: list[str]) -> None:
     """fabtop login / fabtop logout."""
     ap = argparse.ArgumentParser(prog=f"fabtop {argv[0]}")
     if argv[0] == "login":
-        ap.description = "Sign in to Microsoft. fabtop remembers the account, so this is needed only once."
+        ap.description = ("Sign in to Microsoft. fabtop remembers the account, so this is needed only once. "
+                          "Sign in once per account to watch several.")
+        ap.add_argument("--account", metavar="EMAIL",
+                        help="another account, for a profile; the default account stays as it is")
         ap.add_argument("--device-code", action="store_true",
                         help="sign in with a code on another device (no browser on this machine, SSH)")
         ap.add_argument("--tenant", help="directory (tenant) ID or domain, e.g. for a guest account")
     else:
-        ap.description = "Forget the account saved by fabtop login."
+        ap.description = "Forget a saved account."
+        ap.add_argument("--account", metavar="EMAIL", help="the account to forget (default: the default account)")
     args = ap.parse_args(argv[1:])
     console = Console()
     if argv[0] == "login":
-        sys.exit(0 if run_login(console, args.device_code, args.tenant) else 1)
+        sys.exit(0 if run_login(console, args.device_code, args.tenant, args.account) else 1)
 
     from fabtop.fabric import logout
 
-    console.print("Signed out." if logout() else "No saved login. (An az login is left as it is.)")
+    console.print("Signed out." if logout(args.account) else "No saved login. (An az login is left as it is.)")
+
+
+def profile_command(argv: list[str]) -> None:
+    """fabtop profile list / add / remove."""
+    ap = argparse.ArgumentParser(prog="fabtop profile",
+                                 description="Fabrics to watch at the same time: other accounts or capacities.")
+    sub = ap.add_subparsers(dest="action", required=True)
+    sub.add_parser("list", help="show the profiles and the signed-in accounts")
+    add = sub.add_parser("add", help="add or replace a profile")
+    add.add_argument("name")
+    add.add_argument("--account", metavar="EMAIL", help="account to use (sign in first: fabtop login --account EMAIL)")
+    add.add_argument("--tenant", help="directory (tenant) ID or domain")
+    add.add_argument("-c", "--capacity", action="append", default=[], help="capacity name contains (repeatable)")
+    add.add_argument("-w", "--workspace", action="append", default=[], help="workspace name contains (repeatable)")
+    rm = sub.add_parser("remove", help="remove a profile")
+    rm.add_argument("name")
+    args = ap.parse_args(argv)
+
+    from fabtop.fabric import accounts
+
+    cfg = Config.load()
+    console = Console(highlight=False)
+    if args.action == "list":
+        if not cfg.profiles:
+            console.print("No profiles: fabtop watches the default account. Add one with [bold]fabtop profile add[/].")
+        for p in cfg.profiles:
+            console.print(f"[bold]{p.name}[/]  {p.describe()}")
+        saved = accounts()
+        console.print("\nSigned-in accounts: " + (", ".join(saved) if saved else "none (fabtop login)"))
+        return
+    if args.action == "remove":
+        before = len(cfg.profiles)
+        cfg.profiles = [p for p in cfg.profiles if p.name.lower() != args.name.lower()]
+        cfg.save()
+        console.print("Removed." if len(cfg.profiles) < before else f"No profile named {args.name}.")
+        return
+    profile = Profile(args.name, args.account, args.tenant, args.capacity, args.workspace)
+    cfg.profiles = [p for p in cfg.profiles if p.name.lower() != args.name.lower()] + [profile]
+    cfg.save()
+    console.print(f"Saved [bold]{profile.name}[/]: {profile.describe()}")
+    if args.account and args.account.lower() not in [a.lower() for a in accounts()]:
+        console.print(f"Now sign in to that account: [bold]fabtop login --account {args.account}[/]")
+
+
+def build_sessions(args: argparse.Namespace, cfg: Config, console: Console) -> list[Session] | None:
+    if args.demo:
+        names = DEMO_TENANTS[:max(1, min(args.demo, len(DEMO_TENANTS)))]
+        return [Session(name, cfg, demo_seed=args.seed + i) for i, name in enumerate(names)]
+
+    profiles = cfg.profiles
+    if args.profile:
+        wanted = [cfg.profile(n) for n in args.profile]
+        missing = [n for n, p in zip(args.profile, wanted, strict=True) if p is None]
+        if missing:
+            console.print(f"[red]No profile named {', '.join(missing)}.[/] See: fabtop profile list")
+            return None
+        profiles = wanted
+    if profiles:
+        return [Session(p.name, cfg, profile=p) for p in profiles]
+
+    # no profiles: the default account, signing in now if needed
+    from fabtop.fabric import NotSignedIn, sign_in
+
+    try:
+        auth = sign_in()
+    except NotSignedIn:
+        console.print("Not signed in to Microsoft yet. Opening the browser to sign in…")
+        if not run_login(console, device_code=False, tenant=None):
+            return None
+        auth = sign_in()
+    return [Session("default", cfg, workspaces=args.workspace, auth=auth)]
+
+
+def snapshot(args: argparse.Namespace, app: App, console: Console) -> None:
+    """--once: connect, run every collector one time in parallel and print one frame."""
+    def collect(session: Session) -> list[tuple[str, float]]:
+        if not session.connect():
+            return []
+        took = []
+        for name, (_, fn) in session.tasks.items():
+            if name == "items":
+                continue
+            t0 = time.time()
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                session.state.put(name, None, short_err(e))
+            took.append((name, time.time() - t0))
+        return took
+
+    with console.status("Collecting…"), ThreadPoolExecutor(4) as pool:
+        took = list(pool.map(collect, app.sessions))
+    console.print(app.render(console), height=console.size.height)
+    if args.svg:
+        console.save_svg(args.svg, title=f"fabtop {__version__}")
+        print(f"SVG saved to {args.svg}")
+    elif not args.demo:
+        times = "  ".join(f"{n} {s:.1f}s" for found in took for n, s in found)
+        console.print(f"[dim]collect time: {times}[/]")
+
+
+def live(app: App, console: Console) -> None:
+    stop = threading.Event()
+    for s in app.sessions:
+        s.start(stop)
+    try:
+        with keys.raw_input(), Live(app.render(console), console=console, screen=True,
+                                    auto_refresh=False) as screen:
+            last = 0.0
+            while True:
+                pressed = False
+                while (k := keys.read_key()) is not None:
+                    pressed = True
+                    if not app.handle(k):
+                        return
+                app.tick()
+                if pressed or time.monotonic() - last >= 0.25:
+                    screen.update(app.render(console), refresh=True)
+                    last = time.monotonic()
+                time.sleep(0.03)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
 
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("login", "logout"):
-        account(argv)
+        account_command(argv)
+        return
+    if argv and argv[0] == "profile":
+        profile_command(argv[1:])
         return
 
-    ap = argparse.ArgumentParser(prog="fabtop", description="btop-style live view of a Microsoft Fabric capacity.",
-                                 epilog="Sign in with: fabtop login (once). An existing az login also works.")
+    ap = argparse.ArgumentParser(
+        prog="fabtop", description="btop-style live view of a Microsoft Fabric capacity.",
+        epilog="Commands: fabtop login | logout | profile (list, add, remove). "
+               "Press m in the screen for the settings menu.")
     ap.add_argument("-w", "--workspace", action="append", default=[],
                     help="only workspaces whose name contains this text (repeatable)")
+    ap.add_argument("-p", "--profile", action="append", default=[],
+                    help="only this profile (repeatable); default: every profile")
     ap.add_argument("--once", action="store_true", help="collect once, print one frame and exit")
-    ap.add_argument("--demo", action="store_true", help="synthetic data, no Fabric access needed")
+    ap.add_argument("--demo", type=int, nargs="?", const=1, default=0, metavar="N",
+                    help="synthetic data, no Fabric access needed; N fake fabrics (default 1)")
     ap.add_argument("--seed", type=int, default=7, help="random seed for --demo")
+    ap.add_argument("--theme", help="color theme for this run (saved themes: menu, key m)")
     ap.add_argument("--svg", metavar="PATH", help="with --once: also save the frame as an SVG image")
     ap.add_argument("--size", metavar="WxH", help="with --once: render at this terminal size, e.g. 200x50")
-    ap.add_argument("--version", action="version", version=f"fabtop {__version__}")
+    ap.add_argument("--version", action="store_true", help="show the version and exit")
     args = ap.parse_args(argv)
+    if args.version:
+        from fabtop.logo import logo
+
+        console = Console(highlight=False)
+        console.print(logo())
+        console.print(f"fabtop {__version__}")
+        return
 
     # Braille and block characters crash on non-UTF-8 output (e.g. cmd.exe with cp1252, redirected)
     if (sys.stdout.encoding or "").lower().replace("-", "") != "utf8" and hasattr(sys.stdout, "reconfigure"):
@@ -176,15 +225,20 @@ def main(argv: list[str] | None = None) -> None:
         console_kwargs = {"width": w, "height": h}
     console = Console(record=bool(args.svg), **console_kwargs)
 
-    state = State()
-    tasks = build_tasks(args, state, console)
-    if not args.demo and not state.workspaces:
-        console.print("[red]No workspace found on a Fabric (F SKU) capacity.[/]")
-        return
+    cfg = Config.load()
+    save = cfg.save
+    if args.demo or args.theme:
+        save = lambda: None  # noqa: E731 - a demo or a one-off theme must not overwrite the saved settings
+    if args.theme:
+        cfg.theme = args.theme
+    sessions = build_sessions(args, cfg, console)
+    if not sessions:
+        sys.exit(1)
+    app = App(sessions, cfg, save)
     if args.once or args.svg:
-        snapshot(args, state, tasks, console)
+        snapshot(args, app, console)
     else:
-        live(state, tasks, console)
+        live(app, console)
 
 
 if __name__ == "__main__":
