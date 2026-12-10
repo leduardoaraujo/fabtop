@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from rich import box
+from rich.align import Align
 from rich.console import Group
 from rich.panel import Panel
 from rich.table import Table
@@ -119,13 +120,13 @@ class Menu:
                 rows.append((Text("▸ " + it.label), Text(shown), theme.badge(theme.accent)))
             else:
                 rows.append((Text("  " + it.label, style=theme.text), Text(shown, style=style), None))
-        with_logo = max_height - 6 >= len(rows) + LOGO_HEIGHT + 1
-        # keep the cursor visible when the terminal is short
-        room = max(3, max_height - 6)
+        # the logo always shows unless the terminal is very short; the list scrolls instead
+        with_logo = max_height - 6 >= LOGO_HEIGHT + 1 + 5
+        room = max(3, max_height - 6 - (LOGO_HEIGHT + 1 if with_logo else 0))
         start = max(0, min(self.cursor - room // 2, len(rows) - room))
         for label, cell, row_style in rows[start:start + room]:
             t.add_row(label, cell, style=row_style)
         hint = Text(" saved in ~/.fabtop · more fabrics: fabtop profile add ", style=theme.muted)
-        body = Group(logo(theme), Text(""), t) if with_logo else t
+        body = Group(Align.center(logo(theme)), Text(""), Align.center(t)) if with_logo else Align.center(t)
         return Panel(body, title=Text(" settings ", style=f"bold {theme.accent}"), subtitle=hint,
                      border_style=theme.accent, box=box.ROUNDED, padding=(1, 3), width=72)
