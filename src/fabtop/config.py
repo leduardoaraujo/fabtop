@@ -1,4 +1,4 @@
-"""Settings saved between runs: theme, visible panels, layout, refresh rates and profiles.
+"""Settings saved between runs: style, theme, visible panels, layout, refresh rates and profiles.
 
 Stored as JSON in ~/.fabtop/config.json (or $FABTOP_HOME/config.json). The menu (key m)
 edits it while fabtop runs; `fabtop profile ...` edits the profiles from the command line.
@@ -24,6 +24,7 @@ PANELS = {
     "runs": "Runs, last 24h",
     "queries": "Recent / slowest queries",
 }
+STYLES = ("classic", "minimal")
 LAYOUTS = ("auto", "columns", "stack")
 VIEWS = ("rotate", "split")
 ROTATE_CHOICES = (10, 15, 30, 60, 120, 300)
@@ -59,6 +60,7 @@ class Profile:
 
 @dataclass
 class Config:
+    style: str = "classic"  # classic: btop-style panels; minimal: no borders, one accent color
     theme: str = "default"
     panels: dict[str, bool] = field(default_factory=lambda: dict.fromkeys(PANELS, True))
     layout: str = "auto"  # auto: columns when wide enough; columns; stack
@@ -91,6 +93,8 @@ class Config:
                 setattr(cfg, f.name, raw[f.name])
         cfg.panels.update({k: bool(v) for k, v in (raw.get("panels") or {}).items() if k in PANELS})
         cfg.profiles = [Profile.from_dict(p) for p in raw.get("profiles") or [] if p.get("name")]
+        if cfg.style not in STYLES:
+            cfg.style = "classic"
         if cfg.layout not in LAYOUTS:
             cfg.layout = "auto"
         if cfg.view not in VIEWS:

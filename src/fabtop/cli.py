@@ -13,7 +13,7 @@ from rich.live import Live
 
 from fabtop import __version__, keys, svg
 from fabtop.app import App, Session
-from fabtop.config import Config, Profile
+from fabtop.config import STYLES, Config, Profile
 from fabtop.model import short_err
 
 DEMO_TENANTS = ["Contoso", "Fabrikam", "Northwind", "Tailspin", "Woodgrove"]  # Microsoft's fictional companies
@@ -209,6 +209,7 @@ def main(argv: list[str] | None = None) -> None:
                     help="synthetic data, no Fabric access needed; N fake fabrics (default 1)")
     ap.add_argument("--seed", type=int, default=7, help="random seed for --demo")
     ap.add_argument("--theme", help="color theme for this run (saved themes: menu, key m)")
+    ap.add_argument("--style", choices=STYLES, help="classic or minimal look for this run (saved: menu, key m)")
     ap.add_argument("--svg", metavar="PATH", help="with --once: also save the frame as an SVG image")
     ap.add_argument("--size", metavar="WxH", help="with --once: render at this terminal size, e.g. 200x50")
     ap.add_argument("--version", action="store_true", help="show the version and exit")
@@ -233,10 +234,12 @@ def main(argv: list[str] | None = None) -> None:
 
     cfg = Config.load()
     save = cfg.save
-    if args.demo or args.theme:
-        save = lambda: None  # noqa: E731 - a demo or a one-off theme must not overwrite the saved settings
+    if args.demo or args.theme or args.style:
+        save = lambda: None  # noqa: E731 - a demo or a one-off look must not overwrite the saved settings
     if args.theme:
         cfg.theme = args.theme
+    if args.style:
+        cfg.style = args.style
     sessions = build_sessions(args, cfg, console)
     if not sessions:
         sys.exit(1)

@@ -49,3 +49,12 @@ def hourly_outcomes(runs: list[dict], now: datetime, hours: int = 24) -> list[tu
         if i is not None:
             out[i][1 if r["status"] in FAILED else 0] += 1
     return [(ok, fail) for ok, fail in out]
+
+
+def split_evenly(total: int, weights: dict[str, int]) -> dict[str, int]:
+    """Integer heights proportional to weights that add up to exactly `total`."""
+    whole = sum(weights.values())
+    sizes = {k: total * w // whole for k, w in weights.items()}
+    for k in sorted(weights, key=lambda k: -weights[k])[: total - sum(sizes.values())]:
+        sizes[k] += 1
+    return sizes

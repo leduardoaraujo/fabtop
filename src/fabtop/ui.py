@@ -13,12 +13,22 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from fabtop import minimal
 from fabtop import theme as themes
 from fabtop.config import Config
 from fabtop.graph import AreaGraph, PairBarChart
 from fabtop.logo import logo
 from fabtop.model import FAILED, RECENT_HOURS, State, fmt_dur, fmt_local, is_active
-from fabtop.series import HOUR, MINUTE, bucket_starts, concurrency, floor_time, hourly_outcomes, per_bucket
+from fabtop.series import (
+    HOUR,
+    MINUTE,
+    bucket_starts,
+    concurrency,
+    floor_time,
+    hourly_outcomes,
+    per_bucket,
+    split_evenly,
+)
 from fabtop.theme import Theme
 
 STATUS_ROLE = {
@@ -263,7 +273,9 @@ def header(state: State, theme: Theme, now: datetime, active: list[dict], failed
     return Panel(Group(top, second, status), box=box.HORIZONTALS, padding=(0, 1), border_style=theme.border), 5
 
 
-def footer(theme: Theme, multi: bool, menu: bool) -> Text:
+def footer(theme: Theme, multi: bool, menu: bool, style: str = "classic") -> Text:
+    if style == "minimal":
+        return minimal.footer(theme, multi, menu)
     if menu:
         keys = [("↑↓", "move"), ("←→", "change"), ("enter", "toggle"), ("esc", "close")]
     else:
@@ -312,7 +324,8 @@ def frame(state: State, width: int, height: int, now: datetime | None = None, cf
     n_live = sum(1 for r in history if r.get("live"))
     hist_extra = f"{LIVE_MARK} {n_live} live, not in queryinsights yet" if n_live else ""
 
-    head, head_h = header(state, theme, now, active, failed, len(sql_active), lag, tabs, compact)
+    draw_header, draw_body = (minimal.header, minimal.body) if cfg.style == "minimal" else (header, body)
+    head, head_h = draw_header(state, theme, now, active, failed, len(sql_active), lag, tabs, compact)
     foot_h = 1 if with_footer else 0
     body_h = max(0, height - head_h - foot_h)
     parts = [Layout(head, size=head_h)]
@@ -323,10 +336,10 @@ def frame(state: State, width: int, height: int, now: datetime | None = None, cf
         splash = Group(Align.center(logo(theme)), Text(""), Align.center(Text(phase, style=theme.muted)))
         parts.append(Layout(Align.center(splash, vertical="middle"), size=body_h))
     else:
-        parts += body(state, runs, active, done, sql_active, history, minutes, now, width, body_h, cfg, theme,
+        parts += draw_body(state, runs, active, done, sql_active, history, minutes, now, width, body_h, cfg, theme,
                       lag, hist_title, hist_extra)
     if with_footer:
-        parts.append(Layout(footer(theme, multi, menu is not None), size=1))
+        parts.append(Layout(footer(theme, multi, menu is not None, cfg.style), size=1))
     layout = Layout()
     layout.split_column(*parts)
     return layout
@@ -391,12 +404,3 @@ def render(state: State, console: Console, now: datetime | None = None, cfg: Con
     """A full screen for one Fabric at the console's size."""
     width, height = console.size
     return frame(state, width, height, now, cfg)
-
-
-def split_evenly(total: int, weights: dict[str, int]) -> dict[str, int]:
-    """Integer heights proportional to weights that add up to exactly `total`."""
-    whole = sum(weights.values())
-    sizes = {k: total * w // whole for k, w in weights.items()}
-    for k in sorted(weights, key=lambda k: -weights[k])[: total - sum(sizes.values())]:
-        sizes[k] += 1
-    return sizes

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Minimal style: no borders or badges, one accent color and red only for failures. Small bar graphs in one row; failed runs listed first, with the reason. Same panels, keys and themes as the classic style. Pick it in the menu (key `m`, *Style*) or with `--style minimal` for one run.
+
 ## 0.4.2
 
 - `--svg` draws in JetBrains Mono, embedded in the file, so the image looks the same on GitHub, PyPI and in any browser. Graph dots, hour bars and duration bars are drawn as shapes, and the image has no window frame.
