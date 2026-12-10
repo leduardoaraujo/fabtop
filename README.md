@@ -1,5 +1,3 @@
-# fabtop
-
 <p align="center"><img src="https://raw.githubusercontent.com/leduardoaraujo/fabtop/main/docs/logo.svg" alt="fabtop" width="585"></p>
 
 **A `btop`-style live terminal view of a Microsoft Fabric capacity.**
@@ -131,6 +129,7 @@ src/fabtop/
 ## Limits
 
 - **Capacity CU usage is not shown.** CU is the Fabric equivalent of CPU, and its only source is the Fabric Capacity Metrics app. Reading that app's data needs the Power BI `executeQueries` API, which tenants can switch off. Use the app for CU.
+- **fabtop queries your SQL endpoints.** Each *Active SQL* sample runs one query per workspace that has a warehouse or SQL endpoint: 720 an hour per workspace at the default 5 s. The history adds two queries per database every minute. They are small reads of system views, but they run on your capacity; with many workspaces, or several people running fabtop, raise the sample interval in the menu. fabtop hides its own queries from the tables.
 - **The live history misses short queries.** A query that starts and ends between two samples (5 s by default) shows up only when `queryinsights` logs it, a few minutes later. A live row's duration is the last elapsed time seen, so it can be short by up to one sample.
 - **Short queries are rarely caught by *Active SQL*** for the same reason.
 - **Spark history is shallow.** Spark sessions come from the first page of the Livy API, the 100 most recent per workspace.
