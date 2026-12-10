@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag like v0.3.0 to build fabtop and publish it to PyPI.
-# Publishing uses PyPI trusted publishing: no API token is stored in GitHub.
+# Push a tag like v0.3.0 to build fabtop, publish it to PyPI and create the GitHub release
+# with fabtop.exe attached. Publishing uses PyPI trusted publishing: no API token is stored in GitHub.
 on:
   push:
     tags: ["v*"]
@@ -37,3 +37,42 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  exe:
+    uses: ./.github/workflows/exe.yml
+
+  github-release:
+    needs: [build, exe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: fabtop-exe
+          path: dist/
+      - name: Release notes from the changelog
+        run: |
+          awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md
+          cat >> notes.md <<'EOF'
+
+          ### Windows exe, no Python needed
+
+          `fabtop.exe` has Python and every dependency inside, for machines where you cannot install Python or run pip.
+          Download it, open a terminal in that folder and run `fabtop.exe login`, then `fabtop.exe`. Windows 10 or 11, 64-bit.
+          Windows may warn that the file is from an unknown publisher: choose *More info*, then *Run anyway*.
+          EOF
+      - name: Create the release, or add the files to one made by hand
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "fabtop ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi

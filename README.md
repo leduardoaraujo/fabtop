@@ -32,6 +32,12 @@ You need Python 3.10 or later. The SQL driver comes with the package
 
 If the `fabtop` command is not found after installing, use `python -m fabtop`, or install with [pipx](https://pipx.pypa.io): `pipx install fabtop`.
 
+### Without Python (Windows)
+
+On a machine where you cannot install Python or run pip, download `fabtop.exe` from the [latest release](https://github.com/leduardoaraujo/fabtop/releases/latest). It has Python and every dependency inside. Open a terminal in the folder where you saved it and run `fabtop.exe login`, then `fabtop.exe`; every command and option below works the same. It needs Windows 10 or 11, 64-bit.
+
+The exe is not signed, so Windows may warn that it comes from an unknown publisher: choose *More info*, then *Run anyway*.
+
 ## Sign in
 
 ```bash
@@ -153,7 +159,7 @@ The tests use demo data and do not need Fabric.
 1. Bump `__version__` in `src/fabtop/__init__.py` and add the release to `CHANGELOG.md`.
 2. Push a matching tag, e.g. `git tag v0.3.0 && git push origin v0.3.0`.
 
-The `Release` workflow builds the package and publishes it to PyPI with trusted publishing. One-time setup on PyPI: add a pending publisher for the project `fabtop`, repository `leduardoaraujo/fabtop`, workflow `release.yml`, environment `pypi`.
+The `Release` workflow builds the package and publishes it to PyPI with trusted publishing. It also builds `fabtop.exe` and creates the GitHub release with the exe, the wheel and the changelog entry. To build the exe locally: `pip install . pyinstaller && python packaging/build_exe.py` (writes `dist/fabtop.exe`). One-time setup on PyPI: add a pending publisher for the project `fabtop`, repository `leduardoaraujo/fabtop`, workflow `release.yml`, environment `pypi`.
 
 ## License
 
