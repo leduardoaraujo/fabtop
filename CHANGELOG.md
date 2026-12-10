@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- Settings menu (key `m`): theme, panels to show, layout, refresh rates. Saved in `~/.fabtop/config.json`.
+- Seven color themes, including `light` for light terminals and `high-contrast`; `--theme` for one run.
+- New look: header badges for running and failed runs, status icons, duration bars for running jobs, SQL keywords highlighted, striped rows.
+- Live query history: queries appear seconds after they finish, before `queryinsights` logs them, and fill the last minutes of the per-minute graph. The header shows the current `queryinsights` delay.
+- Profiles (`fabtop profile add/list/remove`): watch several accounts, tenants or capacities, rotating on a timer or with the screen split. `fabtop login --account` signs in to more accounts; `-p` picks profiles for one run.
+- `--demo N` runs N fake Fabrics.
+- ASCII logo on the loading screen, in the menu and in `fabtop --version`.
+- Arrow keys work, and keys no longer wait for Enter on Linux and macOS.
+
 ## 0.3.0
 
 - Install with `pip install fabtop`; releases are published to PyPI from a tag.
