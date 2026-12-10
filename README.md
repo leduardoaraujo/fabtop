@@ -116,7 +116,7 @@ With more than one profile, fabtop shows them in turn, switching every 30 s, or 
 | Live query history | requests that disappear between two Active SQL samples | 2 s |
 | Query history and per-minute graph | `queryinsights.exec_requests_history` of every database, plus the live history for the minutes it has not logged yet | 60 s |
 
-`queryinsights` logs a query a few minutes after it ends (the header shows the current delay). To fill that gap, fabtop follows each running request between samples: when one disappears, it has finished, and it goes into the history at once. When `queryinsights` catches up, the same statement (matched by its distributed statement id) replaces the live row.
+`queryinsights` logs a query a few minutes after it ends (the header shows the current delay). To fill that gap, fabtop follows each running request between samples: when one disappears, it has finished, and it goes into the history at once. When `queryinsights` catches up, its row replaces the live one: fabtop drops a live row once `queryinsights` has logged a query that started at the same time or later in that workspace, or one with the same distributed statement id.
 
 Every collector runs in its own thread, and one failing workspace never blocks the others. Errors appear in the header instead of crashing the screen. fabtop tags its own SQL sessions (`APP=fabtop`) and hides them from the lists.
 
