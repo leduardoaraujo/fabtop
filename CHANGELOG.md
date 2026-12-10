@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- `--svg` draws in JetBrains Mono, embedded in the file, so the image looks the same on GitHub, PyPI and in any browser. Graph dots, hour bars and duration bars are drawn as shapes, and the image has no window frame.
+- README: the screenshot and the logo are redrawn with the new export.
+
 ## 0.4.1
 
 - SQL errors on one database (no permission, paused, timeout) now show in the header. Before, that database was skipped without a word and looked empty. Databases without `queryinsights` are still skipped quietly.
