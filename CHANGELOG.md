@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+- SQL errors on one database (no permission, paused, timeout) now show in the header. Before, that database was skipped without a word and looked empty. Databases without `queryinsights` are still skipped quietly.
+- Active SQL is sampled every 5 s by default instead of 2 s, to put less load on the capacity. A value saved in `~/.fabtop/config.json` is kept; change it in the menu (key `m`).
+- README: the logo is a colored image, and *Limits* says how many queries fabtop runs on the SQL endpoints.
+- Release and CI workflows use actions that run on Node 24.
+
 ## 0.4.0
 
 - Settings menu (key `m`): theme, panels to show, layout, refresh rates. Saved in `~/.fabtop/config.json`.
