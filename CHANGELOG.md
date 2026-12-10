@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Install with `pip install fabtop`; releases are published to PyPI from a tag.
+- `fabtop login` signs in to Microsoft in the browser and remembers the account; `--device-code` for machines without a browser, `--tenant` for guest accounts, `fabtop logout` to forget it. Running `fabtop` without a login opens the sign-in page. The Azure CLI is no longer required, but an existing `az login` still works.
+- SQL panels use mssql-python, which ships its own driver: the ODBC Driver 18 for SQL Server is no longer needed.
+
 ## 0.2.0
 
 - Graph row above the tables, shown or hidden with the `g` key:

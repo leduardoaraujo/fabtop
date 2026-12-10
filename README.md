@@ -4,7 +4,7 @@
 
 `btop` shows a server's CPU, memory and processes. Fabric is SaaS, so there is no server to look at. fabtop shows the Fabric equivalent instead: which pipelines, Copy Jobs and notebooks are running, which SQL queries are executing, what failed today, and how the load moved over the last hours.
 
-![fabtop running in demo mode](docs/screenshot.svg)
+![fabtop running in demo mode](https://raw.githubusercontent.com/leduardoaraujo/fabtop/main/docs/screenshot.svg)
 
 *Demo mode with synthetic data.*
 
@@ -15,18 +15,34 @@
 - **Active SQL**: requests executing right now on every workspace's warehouse or SQL endpoint, with login, elapsed time and statement.
 - **Runs, last 24h**: finished runs, with failures in red and the failure reason.
 - **Recent / slowest queries**: the last hour of `queryinsights`, sortable by time or by duration.
-- **No extra auth.** It reuses your `az login` and sees exactly what your account can see.
+- **Sign in once.** `fabtop login` opens the Microsoft sign-in page; an existing `az login` works too. fabtop sees exactly what your account can see.
 - **Demo mode.** Run it without any Fabric access.
 
 ## Install
 
 ```bash
-pip install git+https://github.com/leduardoaraujo/fabtop
+pip install fabtop
 ```
 
-You also need:
-- the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), logged in with `az login`;
-- [ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server) for the SQL panels.
+You need Python 3.10 or later. The SQL driver comes with the package
+([mssql-python](https://github.com/microsoft/mssql-python)), so there is no ODBC driver to install, and the Azure CLI is not needed.
+
+If the `fabtop` command is not found after installing, use `python -m fabtop`, or install with [pipx](https://pipx.pypa.io): `pipx install fabtop`.
+
+## Sign in
+
+```bash
+fabtop login
+```
+
+This opens the Microsoft sign-in page in your browser. Sign in with your work account; fabtop remembers it, so you do this only once. Running `fabtop` without a login opens the same page.
+
+- No browser on the machine (SSH, a server): `fabtop login --device-code`, then enter the code it shows on any other device.
+- Guest in another organization's tenant: `fabtop login --tenant contoso.onmicrosoft.com`.
+- Already logged in with the Azure CLI (`az login`)? fabtop uses that and you can skip this step.
+- `fabtop logout` forgets the saved account.
+
+The tokens are kept in your operating system's protected storage (Windows DPAPI, macOS Keychain, Linux keyring), under the name `fabtop`. On Linux without a keyring they fall back to an unencrypted file in your home folder. The account name is saved in `~/.fabtop/login.json` (set `FABTOP_HOME` to change the folder).
 
 ## Usage
 
@@ -37,8 +53,6 @@ fabtop --demo                  # synthetic data, no Fabric access needed
 fabtop --once                  # print one frame and exit
 fabtop --demo --once --size 200x50 --svg shot.svg   # export a screenshot
 ```
-
-If the `fabtop` script is not on your PATH, `python -m fabtop` works the same way.
 
 | Key | Action |
 |---|---|
@@ -62,7 +76,7 @@ Every collector runs in its own thread, and one failing workspace never blocks t
 ```
 src/fabtop/
   cli.py         argument parsing, collector threads, live screen and keys
-  fabric.py      az CLI tokens, REST client, SQL connections
+  fabric.py      Microsoft sign-in, REST client, SQL connections
   collectors.py  read a real tenant into the shared State
   demo.py        synthetic tenant for --demo
   series.py      runs and aggregates into evenly spaced time series
@@ -85,7 +99,14 @@ pytest
 ruff check src tests
 ```
 
-The tests use demo data and need neither Fabric nor an ODBC driver.
+The tests use demo data and do not need Fabric.
+
+### Releasing
+
+1. Bump `__version__` in `src/fabtop/__init__.py` and add the release to `CHANGELOG.md`.
+2. Push a matching tag, e.g. `git tag v0.3.0 && git push origin v0.3.0`.
+
+The `Release` workflow builds the package and publishes it to PyPI with trusted publishing. One-time setup on PyPI: add a pending publisher for the project `fabtop`, repository `leduardoaraujo/fabtop`, workflow `release.yml`, environment `pypi`.
 
 ## License
 

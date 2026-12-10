@@ -53,9 +53,15 @@ def build_tasks(args: argparse.Namespace, state: State, console: Console) -> dic
         return Demo(state, seed=args.seed).tasks()
 
     from fabtop import collectors
-    from fabtop.fabric import Auth, Fabric
+    from fabtop.fabric import Fabric, NotSignedIn, sign_in
 
-    auth = Auth()
+    try:
+        auth = sign_in()
+    except NotSignedIn:
+        console.print("Not signed in to Microsoft yet. Opening the browser to sign in…")
+        if not run_login(console, device_code=False, tenant=None):
+            sys.exit(1)
+        auth = sign_in()
     fab = Fabric(auth)
     with console.status("Reading capacities and workspaces…"):
         state.user = auth.user()
@@ -108,8 +114,48 @@ def live(state: State, tasks: dict, console: Console) -> None:
         stop.set()
 
 
+def run_login(console: Console, device_code: bool, tenant: str | None) -> bool:
+    from fabtop.fabric import login
+
+    try:
+        user = login(device_code=device_code, tenant=tenant)
+    except Exception as e:  # noqa: BLE001 - show why sign-in failed, without a traceback
+        console.print(f"[red]Sign-in failed:[/] {short_err(e)}")
+        if not device_code:
+            console.print("Without a browser on this machine, use: [bold]fabtop login --device-code[/]")
+        return False
+    console.print(f"Signed in as [bold]{user}[/].")
+    return True
+
+
+def account(argv: list[str]) -> None:
+    """fabtop login / fabtop logout."""
+    ap = argparse.ArgumentParser(prog=f"fabtop {argv[0]}")
+    if argv[0] == "login":
+        ap.description = "Sign in to Microsoft. fabtop remembers the account, so this is needed only once."
+        ap.add_argument("--device-code", action="store_true",
+                        help="sign in with a code on another device (no browser on this machine, SSH)")
+        ap.add_argument("--tenant", help="directory (tenant) ID or domain, e.g. for a guest account")
+    else:
+        ap.description = "Forget the account saved by fabtop login."
+    args = ap.parse_args(argv[1:])
+    console = Console()
+    if argv[0] == "login":
+        sys.exit(0 if run_login(console, args.device_code, args.tenant) else 1)
+
+    from fabtop.fabric import logout
+
+    console.print("Signed out." if logout() else "No saved login. (An az login is left as it is.)")
+
+
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(prog="fabtop", description="btop-style live view of a Microsoft Fabric capacity.")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("login", "logout"):
+        account(argv)
+        return
+
+    ap = argparse.ArgumentParser(prog="fabtop", description="btop-style live view of a Microsoft Fabric capacity.",
+                                 epilog="Sign in with: fabtop login (once). An existing az login also works.")
     ap.add_argument("-w", "--workspace", action="append", default=[],
                     help="only workspaces whose name contains this text (repeatable)")
     ap.add_argument("--once", action="store_true", help="collect once, print one frame and exit")
