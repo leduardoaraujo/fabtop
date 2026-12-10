@@ -124,8 +124,9 @@ class AreaGraph:
     """
 
     def __init__(self, series: Callable[[int], Sequence[float]], colors: Sequence[str] = GREEN_RED,
-                 step_minutes: float = 1.0, min_max: float = 1.0) -> None:
+                 step_minutes: float = 1.0, min_max: float = 1.0, label_color: str | None = None) -> None:
         self.series = series
+        self.label_style = Style(color=label_color) if label_color else Style(dim=True)
         self.colors = colors
         self.step_minutes = step_minutes
         self.min_max = min_max
@@ -141,7 +142,7 @@ class AreaGraph:
         values = [0.0] * (plot_w * 2 - len(values)) + values  # pad on the left when short
         lines = braille_area(values, rows, vmax)
         colors = gradient(self.colors, rows)
-        dim = Style(dim=True)
+        dim = self.label_style
         for i, line in enumerate(lines):
             label = fmt_num(vmax) if i == 0 else ("0" if i == rows - 1 else "")
             yield Segment(label.rjust(label_w - 1) + " ", dim)
@@ -158,8 +159,10 @@ class PairBarChart:
 
     def __init__(self, series: Callable[[int], Sequence[tuple[float, float]]],
                  labels: Callable[[int], Sequence[str]],
-                 colors: tuple[str, str] = ("#4ec95a", "#ee4b4b"), max_buckets: int = 24) -> None:
+                 colors: tuple[str, str] = ("#4ec95a", "#ee4b4b"), max_buckets: int = 24,
+                 label_color: str | None = None) -> None:
         self.series = series
+        self.label_style = Style(color=label_color) if label_color else Style(dim=True)
         self.labels = labels
         self.colors = colors
         self.max_buckets = max_buckets
@@ -172,7 +175,7 @@ class PairBarChart:
         pairs = list(self.series(n))[-n:]
         vmax = nice_max(max([1.0, *(v for pair in pairs for v in pair)]))
         columns = [(bar(a, vmax, rows), bar(b, vmax, rows)) for a, b in pairs]
-        dim = Style(dim=True)
+        dim = self.label_style
         styles = (Style(color=self.colors[0]), Style(color=self.colors[1]))
         for cy in range(rows):
             label = fmt_num(vmax) if cy == 0 else ("0" if cy == rows - 1 else "")
