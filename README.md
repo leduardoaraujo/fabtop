@@ -1,15 +1,14 @@
 # fabtop
 
 ```text
-.o88o.            .o8           .
- 888 `"           "888         .o8
-o888oo   .oooo.    888oooo.  .o888oo  .ooooo.  oo.ooooo.
- 888    `P  )88b   d88' `88b   888   d88' `88b  888' `88b
- 888     .oP"888   888   888   888   888   888  888   888
- 888    d8(  888   888   888   888 . 888   888  888   888
-o888o   `Y888""8o  `Y8bod8P'   "888" `Y8bod8P'  888bod8P'
-                                                888
-                                               o888o
+.8888b          dP         dP
+88   "          88         88
+88aaa  .d8888b. 88d888b. d8888P .d8888b. 88d888b.
+88     88'  `88 88'  `88   88   88'  `88 88'  `88
+88     88.  .88 88.  .88   88   88.  .88 88.  .88
+dP     `88888P8 88Y8888'   dP   `88888P' 88Y888P'
+                                         88
+                                         dP
 ```
 
 **A `btop`-style live terminal view of a Microsoft Fabric capacity.**
