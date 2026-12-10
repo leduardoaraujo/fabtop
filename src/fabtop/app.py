@@ -90,7 +90,13 @@ class Session:
 
     def start(self, stop: threading.Event) -> None:
         def run() -> None:
-            if not self.connect():
+            try:
+                connected = self.connect()
+            except Exception as e:  # noqa: BLE001 - e.g. a missing dependency; show it instead of loading forever
+                self.state.put("setup", None, short_err(e))
+                self.state.phase = "could not start"
+                return
+            if not connected:
                 return
             for name, (every, fn) in self.tasks.items():
                 first_wait = every if name == "items" else 0

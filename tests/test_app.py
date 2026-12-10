@@ -120,3 +120,23 @@ def test_menu_changes_settings():
     assert app.cfg.panels["graph_sql"] is False
     app.handle(keys.ESC)
     assert not app.menu.open
+
+
+def test_a_failing_connect_shows_an_error_instead_of_loading_forever():
+    import threading
+
+    session = Session("Broken", Config())
+
+    def boom():
+        raise ImportError("No module named 'mssql_python'")
+
+    session.connect = boom
+    stop = threading.Event()
+    session.start(stop)
+    for _ in range(100):
+        if "setup" in session.state.errors:
+            break
+        threading.Event().wait(0.01)
+    stop.set()
+    assert "mssql_python" in session.state.errors["setup"]
+    assert not session.state.phase.endswith("…")
