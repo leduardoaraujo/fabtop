@@ -5,7 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-import pyodbc
+import mssql_python
 import requests
 
 from fabtop.fabric import APP_NAME, Auth, Fabric, sql_connect
@@ -122,7 +122,7 @@ class SqlCollector:
         join sys.dm_exec_sessions s on s.session_id = r.session_id
         outer apply sys.dm_exec_sql_text(r.sql_handle) t
         where r.session_id <> @@SPID and s.is_user_process = 1
-          and isnull(s.program_name, '') <> '""" + APP_NAME + """'
+          and isnull(s.program_name, '') not like '%""" + APP_NAME + """'
         order by r.total_elapsed_time desc"""
 
     # newest 30 plus slowest 10 of the last hour; the screen sorts by either (key l)
@@ -130,7 +130,7 @@ class SqlCollector:
                left(replace(replace(command, char(13), ' '), char(10), ' '), 300) as text
         from [{db}].queryinsights.exec_requests_history
         where start_time > dateadd(hour, -1, getutcdate())
-          and isnull(program_name, '') <> '""" + APP_NAME + "'"
+          and isnull(program_name, '') not like '%""" + APP_NAME + "'"
     HISTORY_SQL = ("select * from (select top 30 " + _HIST_COLS + " order by start_time desc) a union "
                    "select * from (select top 10 " + _HIST_COLS + " order by total_elapsed_time_ms desc) b")
 
@@ -139,15 +139,15 @@ class SqlCollector:
                sum(cast(total_elapsed_time_ms as bigint))
         from [{db}].queryinsights.exec_requests_history
         where start_time > dateadd(hour, -""" + str(HISTORY_HOURS) + """, getutcdate())
-          and isnull(program_name, '') <> '""" + APP_NAME + """'
+          and isnull(program_name, '') not like '%""" + APP_NAME + """'
         group by dateadd(minute, datediff(minute, 0, start_time), 0)"""
 
     def __init__(self, auth: Auth) -> None:
         self.auth = auth
-        self.conns: dict[str, pyodbc.Connection] = {}
+        self.conns: dict[str, mssql_python.Connection] = {}
         self.dbs: dict[str, list[str]] = {}
 
-    def _cursor(self, ws: Workspace) -> pyodbc.Cursor:
+    def _cursor(self, ws: Workspace) -> mssql_python.Cursor:
         cn = self.conns.get(ws.id)
         if cn is None:
             cn = sql_connect(self.auth, ws.sql_server, ws.sql_db)
@@ -159,7 +159,7 @@ class SqlCollector:
             cur = self._cursor(ws)
             cur.execute(sql)
             return cur.fetchall()
-        except pyodbc.Error:
+        except mssql_python.Error:
             self.conns.pop(ws.id, None)  # reconnect once with a fresh token
             cur = self._cursor(ws)
             cur.execute(sql)
@@ -206,7 +206,7 @@ class SqlCollector:
                 try:
                     found = self._run(ws, self.HISTORY_SQL.format(db=quoted))
                     minutes += self._run(ws, self.PER_MINUTE_SQL.format(db=quoted))
-                except pyodbc.Error:
+                except mssql_python.Error:
                     continue  # database without queryinsights
                 rows += [{"ws": ws.name, "db": db, "start": start.replace(tzinfo=timezone.utc),
                           "secs": (ms or 0) / 1000, "login": login, "status": status,

@@ -14,7 +14,8 @@ requires-python = ">=3.10"
 dependencies = [
     "rich>=13.7",
     "requests>=2.31",
-    "pyodbc>=5.0",
+    "mssql-python>=1.19",
+    "azure-identity>=1.16",
 ]
 keywords = ["microsoft-fabric", "monitoring", "tui", "terminal", "btop", "data-engineering"]
 classifiers = [
@@ -23,6 +24,10 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: System :: Monitoring",
 ]
+
+[project.urls]
+Homepage = "https://github.com/leduardoaraujo/fabtop"
+Changelog = "https://github.com/leduardoaraujo/fabtop/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
