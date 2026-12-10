@@ -17,15 +17,20 @@ SYSTEM_DBS = {"master", "tempdb", "model", "msdb"}
 HISTORY_HOURS = 4  # window of the queries-per-minute graph
 
 
-def discover(fab: Fabric, state: State, filters: list[str]) -> None:
-    """Find the Fabric (F SKU) capacities and the workspaces on them."""
+def matches(name: str, filters: list[str]) -> bool:
+    return not filters or any(f.lower() in name.lower() for f in filters)
+
+
+def discover(fab: Fabric, state: State, filters: list[str], capacities: list[str] | None = None) -> None:
+    """Find the Fabric (F SKU) capacities, optionally by name, and the workspaces on them."""
     caps = fab.get("/capacities")
-    fabric_caps = {c["id"] for c in caps if c.get("sku", "").startswith("F")}
+    fabric_caps = {c["id"] for c in caps if c.get("sku", "").startswith("F")
+                   and matches(c.get("displayName", ""), capacities or [])}
     wss = []
     for w in fab.get("/workspaces"):
         if w.get("capacityId") not in fabric_caps:
             continue
-        if filters and not any(f.lower() in w["displayName"].lower() for f in filters):
+        if not matches(w["displayName"], filters):
             continue
         wss.append(Workspace(w["id"], w["displayName"]))
     state.put("capacities", [c for c in caps if c["id"] in fabric_caps])
@@ -117,7 +122,8 @@ class SqlCollector:
 
     ACTIVE_SQL = """
         select r.session_id, r.status, r.command, r.total_elapsed_time, db_name(r.database_id),
-               s.login_name, s.program_name, left(replace(replace(t.text, char(13), ' '), char(10), ' '), 300)
+               s.login_name, s.program_name, r.start_time, cast(r.dist_statement_id as varchar(36)),
+               left(replace(replace(t.text, char(13), ' '), char(10), ' '), 300)
         from sys.dm_exec_requests r
         join sys.dm_exec_sessions s on s.session_id = r.session_id
         outer apply sys.dm_exec_sql_text(r.sql_handle) t
@@ -126,7 +132,8 @@ class SqlCollector:
         order by r.total_elapsed_time desc"""
 
     # newest 30 plus slowest 10 of the last hour; the screen sorts by either (key l)
-    _HIST_COLS = """distributed_statement_id, start_time, total_elapsed_time_ms, login_name, status,
+    _HIST_COLS = """cast(distributed_statement_id as varchar(36)) as dsid, start_time,
+               total_elapsed_time_ms, login_name, status,
                left(replace(replace(command, char(13), ' '), char(10), ' '), 300) as text
         from [{db}].queryinsights.exec_requests_history
         where start_time > dateadd(hour, -1, getutcdate())
@@ -188,12 +195,14 @@ class SqlCollector:
         def one(ws: Workspace) -> list[dict]:
             return [{"ws": ws.name, "db": db, "sid": sid, "status": status, "cmd": cmd,
                      "secs": (ms or 0) / 1000, "login": login, "prog": prog or "",
-                     "text": (text or cmd or "").strip()}
-                    for sid, status, cmd, ms, db, login, prog, text in self._run(ws, self.ACTIVE_SQL)]
+                     "start": start.replace(tzinfo=timezone.utc) if start else None,
+                     "dsid": (dsid or "").lower() or None, "text": (text or cmd or "").strip()}
+                    for sid, status, cmd, ms, db, login, prog, start, dsid, text
+                    in self._run(ws, self.ACTIVE_SQL)]
 
         results, errs = self._each_workspace(state, one)
         rows = sorted((r for found in results for r in found), key=lambda r: -r["secs"])
-        state.put("sql_active", rows, "; ".join(errs) or None)
+        state.put_active_sql(rows, "; ".join(errs) or None)
 
     def history(self, state: State) -> None:
         def one(ws: Workspace) -> tuple[list[dict], list[tuple]]:
@@ -210,8 +219,8 @@ class SqlCollector:
                     continue  # database without queryinsights
                 rows += [{"ws": ws.name, "db": db, "start": start.replace(tzinfo=timezone.utc),
                           "secs": (ms or 0) / 1000, "login": login, "status": status,
-                          "text": (text or "").strip()}
-                         for _id, start, ms, login, status, text in found]
+                          "dsid": (dsid or "").lower() or None, "text": (text or "").strip()}
+                         for dsid, start, ms, login, status, text in found]
             return rows, minutes
 
         results, errs = self._each_workspace(state, one)
@@ -222,18 +231,28 @@ class SqlCollector:
                 key = m.replace(tzinfo=timezone.utc)
                 count, total = per_minute.get(key, (0, 0.0))
                 per_minute[key] = (count + n, total + float(ms or 0))
+        marks: dict[str, datetime] = {}
+        for r in rows:
+            marks[r["ws"]] = max(marks.get(r["ws"], r["start"]), r["start"])
         with state.lock:
             state.sql_minutes = per_minute
+            state.insights_mark = marks
         state.put("sql_slow", rows, "; ".join(errs) or None)
 
 
-def tasks(auth: Auth, fab: Fabric, state: State) -> dict:
-    """name -> (interval seconds, callable). Two SQL collectors so history never blocks the live poll."""
+def tasks(auth: Auth, fab: Fabric, state: State, cfg=None) -> dict:
+    """name -> (interval in seconds or a callable returning it, callable).
+
+    Two SQL collectors so history never blocks the live poll. Intervals read the config each
+    time, so a change in the menu applies on the next round.
+    """
     sql_live, sql_hist = SqlCollector(auth), SqlCollector(auth)
+    sql_every = (lambda: cfg.sql_poll_seconds) if cfg else 2
+    jobs_every = (lambda: cfg.jobs_poll_seconds) if cfg else 60
     return {
         "items": (600, lambda: refresh_items(fab, state)),
-        "jobs": (60, lambda: collect_jobs(fab, state)),
+        "jobs": (jobs_every, lambda: collect_jobs(fab, state)),
         "livy": (20, lambda: collect_livy(fab, state)),
-        "sql_active": (3, lambda: sql_live.active(state)),
+        "sql_active": (sql_every, lambda: sql_live.active(state)),
         "sql_slow": (60, lambda: sql_hist.history(state)),
     }
