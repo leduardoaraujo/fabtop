@@ -1,5 +1,3 @@
-# fabtop
-
 <p align="center"><img src="https://raw.githubusercontent.com/leduardoaraujo/fabtop/main/docs/logo.svg" alt="fabtop" width="585"></p>
 
 **A `btop`-style live terminal view of a Microsoft Fabric capacity.**
@@ -103,8 +101,8 @@ With more than one profile, fabtop shows them in turn, switching every 30 s, or 
 |---|---|---|
 | Running jobs | Fabric REST `jobs/instances` for pipelines, Copy Jobs, dataflows | 60 s |
 | Spark sessions | Fabric REST `spark/livySessions` per workspace | 20 s |
-| Active SQL | `sys.dm_exec_requests` + `sys.dm_exec_sql_text` on each workspace's SQL endpoint | 2 s |
-| Live query history | requests that disappear between two Active SQL samples | 2 s |
+| Active SQL | `sys.dm_exec_requests` + `sys.dm_exec_sql_text` on each workspace's SQL endpoint | 5 s |
+| Live query history | requests that disappear between two Active SQL samples | 5 s |
 | Query history and per-minute graph | `queryinsights.exec_requests_history` of every database, plus the live history for the minutes it has not logged yet | 60 s |
 
 `queryinsights` logs a query a few minutes after it ends (the header shows the current delay). To fill that gap, fabtop follows each running request between samples: when one disappears, it has finished, and it goes into the history at once. When `queryinsights` catches up, its row replaces the live one: fabtop drops a live row once `queryinsights` has logged a query that started at the same time or later in that workspace, or one with the same distributed statement id.
@@ -131,7 +129,8 @@ src/fabtop/
 ## Limits
 
 - **Capacity CU usage is not shown.** CU is the Fabric equivalent of CPU, and its only source is the Fabric Capacity Metrics app. Reading that app's data needs the Power BI `executeQueries` API, which tenants can switch off. Use the app for CU.
-- **The live history misses short queries.** A query that starts and ends between two samples (2 s by default) shows up only when `queryinsights` logs it, a few minutes later. A live row's duration is the last elapsed time seen, so it can be short by up to one sample.
+- **fabtop queries your SQL endpoints.** Each *Active SQL* sample runs one query per workspace that has a warehouse or SQL endpoint: 720 an hour per workspace at the default 5 s. The history adds two queries per database every minute. They are small reads of system views, but they run on your capacity; with many workspaces, or several people running fabtop, raise the sample interval in the menu. fabtop hides its own queries from the tables.
+- **The live history misses short queries.** A query that starts and ends between two samples (5 s by default) shows up only when `queryinsights` logs it, a few minutes later. A live row's duration is the last elapsed time seen, so it can be short by up to one sample.
 - **Short queries are rarely caught by *Active SQL*** for the same reason.
 - **Spark history is shallow.** Spark sessions come from the first page of the Livy API, the 100 most recent per workspace.
 

@@ -140,3 +140,28 @@ def test_a_failing_connect_shows_an_error_instead_of_loading_forever():
     stop.set()
     assert "mssql_python" in session.state.errors["setup"]
     assert not session.state.phase.endswith("…")
+
+
+def test_history_shows_database_errors_but_not_missing_queryinsights():
+    import mssql_python
+
+    from fabtop.collectors import SqlCollector
+    from fabtop.model import Workspace
+
+    def run(ws, sql):
+        if sql.startswith("select name from sys.databases"):
+            return [("ok_db",), ("no_insights",), ("paused",)]
+        if "[no_insights]" in sql:
+            raise mssql_python.ProgrammingError("Invalid object name 'queryinsights.exec_requests_history'.", "")
+        if "[paused]" in sql:
+            raise mssql_python.OperationalError("The warehouse is paused.", "")
+        return []
+
+    state = State()
+    state.workspaces = {"w": Workspace("w", "Sales", sql_server="srv", sql_db="ok_db")}
+    collector = SqlCollector(auth=None)
+    collector._run = run
+    collector.history(state)
+    error = state.errors["sql_slow"]
+    assert "Sales/paused" in error
+    assert "no_insights" not in error
