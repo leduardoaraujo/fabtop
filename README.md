@@ -1,5 +1,13 @@
 <p align="center"><img src="https://raw.githubusercontent.com/leduardoaraujo/fabtop/main/docs/logo.svg" alt="fabtop" width="585"></p>
 
+<p align="center">
+  <a href="https://pypi.org/project/fabtop/"><img src="https://img.shields.io/pypi/v/fabtop?color=00897b&label=pypi" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/fabtop/"><img src="https://img.shields.io/badge/python-3.10%2B-26a69a" alt="Python 3.10 or later"></a>
+  <a href="https://github.com/leduardoaraujo/fabtop/releases/latest"><img src="https://img.shields.io/github/v/release/leduardoaraujo/fabtop?color=4db6ac&label=windows%20exe" alt="Windows exe"></a>
+  <a href="https://github.com/leduardoaraujo/fabtop/actions/workflows/ci.yml"><img src="https://github.com/leduardoaraujo/fabtop/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-80cbc4" alt="MIT license"></a>
+</p>
+
 **A `btop`-style live terminal view of a Microsoft Fabric capacity.**
 
 `btop` shows a server's CPU, memory and processes. Fabric is SaaS, so there is no server to look at. fabtop shows the Fabric equivalent instead: which pipelines, Copy Jobs and notebooks are running, which SQL queries are executing, what failed today, and how the load moved over the last hours.
