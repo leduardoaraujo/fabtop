@@ -33,9 +33,17 @@ def test_config_round_trip(tmp_path):
     cfg.panels["runs"] = False
     cfg.save(path)
     back = Config.load(path)
-    assert back.theme == "ocean" and back.layout == "stack" and back.view == "split"
+    assert back.theme == "ocean" and back.layout == "stack" and back.view == "split" and back.style == "classic"
     assert back.panels["runs"] is False and back.panels["running"] is True
     assert back.profiles == cfg.profiles
+
+
+def test_config_keeps_the_style_and_drops_an_unknown_one(tmp_path):
+    path = tmp_path / "config.json"
+    Config(style="minimal").save(path)
+    assert Config.load(path).style == "minimal"
+    path.write_text('{"style": "fancy"}', encoding="utf-8")
+    assert Config.load(path).style == "classic"
 
 
 def test_config_ignores_a_broken_file(tmp_path):
@@ -84,6 +92,24 @@ def test_every_theme_renders():
         assert "Running now" in text_of(frame(state, 160, 45, cfg=Config(theme=name)), 160, 45)
 
 
+def test_every_theme_renders_in_the_minimal_style():
+    from fabtop.demo import Demo
+    from fabtop.theme import THEMES
+
+    state = State()
+    Demo(state, seed=1)
+    for name in THEMES:
+        text = text_of(frame(state, 160, 45, cfg=Config(style="minimal", theme=name)), 160, 45)
+        assert "RUNNING NOW" in text and "RUNS · 24H" in text
+        assert not set("╭╮╰╯│─┌┐└┘") & set(text)  # no borders
+
+
+def test_minimal_split_view_shows_every_fabric():
+    app = demo_app(3, view="split", style="minimal")
+    text = text_of(app.render(Console(width=200, height=60)), 200, 60)
+    assert all(name in text for name in ("Contoso", "Fabrikam", "Northwind"))
+
+
 def test_rotation_and_keys():
     app = demo_app(3, rotate_seconds=10)
     assert app.current.name == "Contoso"
@@ -112,7 +138,10 @@ def test_menu_changes_settings():
     app.handle("m")
     assert app.menu.open
     assert "settings" in text_of(app.render(Console(width=200, height=50)))
-    app.handle(keys.RIGHT)  # first item: theme
+    app.handle(keys.RIGHT)  # first item: style
+    assert app.cfg.style == "minimal"
+    app.handle(keys.DOWN)
+    app.handle(keys.RIGHT)  # theme
     assert app.cfg.theme != "default"
     for _ in range(3):
         app.handle(keys.DOWN)  # layout, then the first panel toggles
