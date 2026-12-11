@@ -87,12 +87,23 @@ fabtop --demo --once --size 200x50 --svg shot.svg   # export a screenshot
 
 In the menu, `↑` `↓` move, `←` `→` change a value, `enter` toggles and `esc` closes.
 
+### Mouse
+
+Like btop, every key in the footer and every tab is a button, and so is the title of the query history (recent / slowest).
+
+- **Click a row** to select it, and click it again (or press `enter`) to open it: every field of the run or query, with the full error message or SQL text. `↑` `↓` move to the previous or next row, `esc` or any click closes it.
+- **The wheel** scrolls the table under the pointer. Its title shows which rows you see, e.g. `21-40 of 127`.
+- **In the menu**, a click changes an item and the wheel moves the selection; a click outside closes it.
+
+While the mouse is on, the terminal leaves text selection to `shift`+drag. Turn it off in the menu (*Mouse*) to select text normally. It works in Windows Terminal, the Windows 10/11 console and Unix terminals that report SGR mouse events (most do).
+
 ### Settings
 
 The menu changes these, and saves them in `~/.fabtop/config.json`:
 
 - **Style**: `classic` or `minimal`. Minimal has the same panels and keys, with small bar graphs in one row and failed runs listed first.
 - **Theme**: `default`, `ocean`, `forest`, `dusk`, `mono`, `high-contrast`, and `light` for terminals with a light background.
+- **Mouse**: on or off.
 - **Layout**: `auto` puts the tables in two columns from 170 terminal columns (140 in the minimal style); `columns` and `stack` force one or the other.
 - **Panels**: each graph and table can be hidden. The rest takes the space.
 - **Refresh**: how often Active SQL is sampled (1 to 10 s) and jobs are read (30 s to 5 min).
