@@ -9,11 +9,14 @@ from datetime import datetime
 
 from rich.console import Group, RenderableType
 from rich.layout import Layout
+from rich.style import Style
+from rich.styled import Styled
 from rich.table import Table
 from rich.text import Text
 
 from fabtop.config import Config
-from fabtop.model import FAILED, RECENT_HOURS, State, fmt_dur, fmt_local
+from fabtop.model import FAILED, RECENT_HOURS, State, fmt_dur, fmt_local, row_id
+from fabtop.mouse import footer_keys, position, tag, window
 from fabtop.series import concurrency, hourly_outcomes, per_bucket, split_evenly
 from fabtop.theme import Theme
 
@@ -192,7 +195,14 @@ def pulse(runs: list[dict], minutes: dict, now: datetime, width: int, cfg: Confi
     return t
 
 
-def running_table(rows: list[dict], limit: int, now: datetime, theme: Theme) -> Table:
+def row_style(state: State, key: str, sid: int, index: int, row: dict, theme: Theme) -> Style:
+    style = tag(row=key, index=index, sid=sid)
+    if state.selected == (key, row_id(row)):
+        style += Style.parse(theme.selected)
+    return style
+
+
+def running_table(rows: list[dict], start: int, now: datetime, theme: Theme, mark) -> Table:
     t = grid(theme)
     t.add_column("", width=1)
     t.add_column("item", no_wrap=True, overflow="ellipsis", ratio=3, style=f"bold {theme.text}")
@@ -200,16 +210,20 @@ def running_table(rows: list[dict], limit: int, now: datetime, theme: Theme) -> 
     t.add_column("workspace", no_wrap=True, overflow="ellipsis", ratio=2, style=theme.muted)
     t.add_column("started", no_wrap=True, style=theme.muted)
     t.add_column("elapsed", no_wrap=True, justify="right", style=theme.text)
-    for r in rows[:limit]:
+    for i, r in enumerate(rows, start):
         secs = (now - r["start"]).total_seconds() if r["start"] else None
-        t.add_row(dot(r["status"], theme), r["item"], r["kind"], r["ws"], fmt_local(r["start"]), fmt_dur(secs))
+        t.add_row(dot(r["status"], theme), r["item"], r["kind"], r["ws"], fmt_local(r["start"]), fmt_dur(secs),
+                  style=mark(i, r))
     return t
 
 
-def runs_table(rows: list[dict], limit: int, now: datetime, theme: Theme) -> Table:
-    """Failures first (up to three), then the latest runs."""
-    failed = [r for r in rows if r["status"] in FAILED][:min(3, limit)]
-    shown = failed + [r for r in rows if r not in failed][:limit - len(failed)]
+def failures_first(rows: list[dict]) -> list[dict]:
+    """Up to three failed runs, then every other run in its order."""
+    failed = [r for r in rows if r["status"] in FAILED][:3]
+    return failed + [r for r in rows if r not in failed]
+
+
+def runs_table(rows: list[dict], start: int, now: datetime, theme: Theme, mark) -> Table:
     t = grid(theme)
     t.add_column("", width=1)
     t.add_column("item", no_wrap=True, overflow="ellipsis", ratio=3, style=theme.text)
@@ -217,14 +231,14 @@ def runs_table(rows: list[dict], limit: int, now: datetime, theme: Theme) -> Tab
     t.add_column("started", no_wrap=True, style=theme.muted)
     t.add_column("took", no_wrap=True, justify="right", style=theme.muted)
     t.add_column("", no_wrap=True, overflow="ellipsis", ratio=3, style=theme.fail)
-    for r in shown:
+    for i, r in enumerate(rows, start):
         took = ((r["end"] or now) - r["start"]).total_seconds() if r["start"] else None
         t.add_row(dot(r["status"], theme), r["item"], r["ws"], fmt_local(r["start"]), fmt_dur(took),
-                  r["error"] if r["status"] in FAILED else "")
+                  r["error"] if r["status"] in FAILED else "", style=mark(i, r))
     return t
 
 
-def sql_table(rows: list[dict], limit: int, history: bool, theme: Theme) -> Table:
+def sql_table(rows: list[dict], start: int, history: bool, theme: Theme, mark) -> Table:
     t = grid(theme)
     t.add_column("", width=1)
     t.add_column("workspace", no_wrap=True, overflow="ellipsis", max_width=18, style=theme.muted)
@@ -233,27 +247,34 @@ def sql_table(rows: list[dict], limit: int, history: bool, theme: Theme) -> Tabl
     t.add_column("elapsed", no_wrap=True, justify="right", style=theme.text)
     t.add_column("login", no_wrap=True, overflow="ellipsis", max_width=18, style=theme.muted)
     t.add_column("sql", no_wrap=True, overflow="ellipsis", ratio=1, style=theme.muted)
-    for r in rows[:limit]:
-        mark = Text("◉", style=theme.accent) if r.get("live") else "" if history else dot(r["status"], theme)
-        cells = [mark, r["ws"]] + ([fmt_local(r["start"])] if history else [])
+    for i, r in enumerate(rows, start):
+        live = Text("◉", style=theme.accent) if r.get("live") else "" if history else dot(r["status"], theme)
+        cells = [live, r["ws"]] + ([fmt_local(r["start"])] if history else [])
         cells += [fmt_dur(r["secs"]), (r["login"] or "").split("@")[0], " ".join((r["text"] or "").split())]
-        t.add_row(*cells)
+        t.add_row(*cells, style=mark(i, r))
     return t
 
 
-def section(name: str, rows: list[dict], h: int, build, theme: Theme, note: str = "",
-            empty: str = "nothing") -> RenderableType:
-    """A title, a blank line when there is room, and a table cut to fit `h` lines with a blank line below."""
+def section(name: str, key: str, rows: list[dict], h: int, build, theme: Theme, state: State, sid: int,
+            note: str = "", empty: str = "nothing", button: str = "") -> RenderableType:
+    """A title, a blank line when there is room, and the rows that fit in `h` lines, from the scroll position."""
     spacer = h >= 6
-    limit = max(1, h - 3 - spacer)
-    more = f"+{len(rows) - limit} more" if len(rows) > limit else ""
-    head = title(name, len(rows), "   ".join(b for b in (note, more) if b), theme)
-    body = build(limit) if rows else Text(empty, style=theme.muted)
-    return Group(head, Text(""), body) if spacer else Group(head, body)
+    start, shown = window(state, key, rows, h - 3 - spacer)
+    head = title(name, len(rows), "   ".join(b for b in (note, position(len(rows), start, h - 3 - spacer)) if b),
+                 theme)
+    if button:
+        head.stylize(tag(key=button), 0, len(name))
+
+    def mark(i: int, r: dict) -> Style:
+        return row_style(state, key, sid, i, r, theme)
+
+    body = build(shown, start, mark) if rows else Text(empty, style=theme.muted)
+    group = Group(head, Text(""), body) if spacer else Group(head, body)
+    return Styled(group, tag(area=key, sid=sid))
 
 
 def body(state, runs, active, done, sql_active, history, minutes, now, width, body_h, cfg, theme,
-         lag, hist_title, hist_extra) -> list[Layout]:
+         lag, hist_title, hist_extra, sid=0) -> list[Layout]:
     shown = [k for k in ("running", "active_sql", "runs", "queries") if cfg.shown(k)]
     columns = cfg.layout == "columns" or (cfg.layout == "auto" and width >= WIDE)
     rows = [[k for k in pair if k in shown] for pair in (("running", "active_sql"), ("runs", "queries"))]
@@ -271,17 +292,18 @@ def body(state, runs, active, done, sql_active, history, minutes, now, width, bo
 
     def make(key: str, h: int) -> RenderableType:
         if key == "running":
-            return section("running now", active, h, lambda n: running_table(active, n, now, theme), theme,
-                           empty="nothing running")
+            return section("running now", key, active, h, lambda rs, i, m: running_table(rs, i, now, theme, m),
+                           theme, state, sid, empty="nothing running")
         if key == "runs":
             failed = sum(1 for r in done if r["status"] in FAILED)
-            return section(f"runs · {RECENT_HOURS}h", done, h, lambda n: runs_table(done, n, now, theme), theme,
+            return section(f"runs · {RECENT_HOURS}h", key, failures_first(done), h,
+                           lambda rs, i, m: runs_table(rs, i, now, theme, m), theme, state, sid,
                            f"{failed} failed" if failed else "", empty="no runs")
         if key == "active_sql":
-            return section("active sql", sql_active, h, lambda n: sql_table(sql_active, n, False, theme), theme,
-                           f"sampled every {cfg.sql_poll_seconds}s")
-        return section(hist_title.lower(), history, h, lambda n: sql_table(history, n, True, theme), theme,
-                       hist_extra)
+            return section("active sql", key, sql_active, h, lambda rs, i, m: sql_table(rs, i, False, theme, m),
+                           theme, state, sid, f"sampled every {cfg.sql_poll_seconds}s")
+        return section(hist_title.lower(), key, history, h, lambda rs, i, m: sql_table(rs, i, True, theme, m),
+                       theme, state, sid, hist_extra, button="l")
 
     weights = {"running": 2, "active_sql": 2, "runs": 3, "queries": 3}
     heights = split_evenly(body_h, {str(i): max(weights[k] for k in r) for i, r in enumerate(rows)})
@@ -296,16 +318,11 @@ def body(state, runs, active, done, sql_active, history, minutes, now, width, bo
     return out
 
 
-def footer(theme: Theme, multi: bool, menu: bool) -> Text:
-    if menu:
-        keys = [("↑↓", "move"), ("←→", "change"), ("enter", "toggle"), ("esc", "close")]
-    else:
-        keys = [("q", "quit"), ("m", "menu"), ("l", "recent / slowest"), ("g", "graphs")]
-        if multi:
-            keys += [("tab", "next fabric"), ("p", "pause"), ("v", "rotate / split")]
+def footer(theme: Theme, multi: bool, mode: str = "") -> Text:
     out = Text(no_wrap=True, overflow="ellipsis")
-    for k, label in keys:
-        out.append(k, style=f"bold {theme.text}")
-        out.append(f" {label}      ", style=theme.muted)
+    for label, text, key in footer_keys(multi, mode):
+        out.append(label, style=f"bold {theme.text}")
+        if key:
+            out.stylize(tag(key=key), len(out) - len(label), len(out))
+        out.append(f" {text}      ", style=theme.muted)
     return out
-

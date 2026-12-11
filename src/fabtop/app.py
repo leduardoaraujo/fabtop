@@ -1,4 +1,4 @@
-"""Running fabtop: one session per Fabric being watched, rotation between them, keys and the menu."""
+"""Running fabtop: one session per Fabric being watched, rotation between them, keys, mouse and the menu."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ from fabtop import keys
 from fabtop import theme as themes
 from fabtop.config import VIEWS, Config, Profile
 from fabtop.menu import Menu, cycle
-from fabtop.model import State, short_err
+from fabtop.model import State, row_id, short_err
+from fabtop.mouse import WHEEL_ROWS, meta_at, scroll, tag
 from fabtop.ui import footer, frame, split_evenly
 
 SIDE_BY_SIDE_MIN_WIDTH = 200  # two fabrics side by side from this width; otherwise one above the other
@@ -115,6 +116,7 @@ class App:
         self.paused = False
         self.last_switch = time.monotonic()
         self.menu = Menu(cfg, self.save, lambda: [s.name for s in self.sessions], self.show)
+        self.screen: tuple[Layout, int, int] | None = None  # the last screen drawn and its size, for clicks
 
     @property
     def current(self) -> Session:
@@ -141,6 +143,8 @@ class App:
         k = key.lower() if len(key) == 1 else key
         if k == "q":
             return False
+        if k in (keys.ESC, keys.ENTER, keys.UP, keys.DOWN) and self.pick(k):
+            return True
         if k == "m":
             self.menu.show()
         elif k == "l":
@@ -163,6 +167,90 @@ class App:
             self.save()
         return True
 
+    def pick(self, key: str) -> bool:
+        """Esc, enter and up/down act on the selected row or the detail box. False if there is none."""
+        states = [s.state for s in self.sessions]
+        if key == keys.ESC:
+            if any(st.detail for st in states):
+                for st in states:
+                    st.detail = None
+                return True
+            if any(st.selected for st in states):
+                for st in states:
+                    st.selected = None
+                return True
+            return False
+        state = next((st for st in states if st.selected), None)
+        if state is None:
+            return False
+        table, rid = state.selected
+        rows, limit = state.tables.get(table, ([], 1))
+        index = next((i for i, r in enumerate(rows) if row_id(r) == rid), None)
+        if index is None:  # the row is gone after a refresh
+            state.selected = state.detail = None
+            return True
+        if key == keys.ENTER:
+            state.detail = None if state.detail else (table, rows[index])
+            return True
+        index = max(0, min(len(rows) - 1, index + (-1 if key == keys.UP else 1)))
+        state.selected = (table, row_id(rows[index]))
+        top = state.scroll.get(table, 0)
+        if index < top:
+            state.scroll[table] = index
+        elif index >= top + limit:
+            state.scroll[table] = index - limit + 1
+        if state.detail:
+            state.detail = (table, rows[index])
+        return True
+
+    def click(self, event: keys.Mouse, console: Console) -> bool:
+        """Apply one mouse event to what is under it. Returns False when fabtop should quit."""
+        if self.screen is None or not event.press:
+            return True
+        layout, width, height = self.screen
+        meta = meta_at(console, layout, width, height, event.x, event.y)
+        wheel = {"wheel_up": -1, "wheel_down": 1}.get(event.button)
+        if self.menu.open:
+            if wheel:
+                self.menu.handle(keys.UP if wheel < 0 else keys.DOWN)
+            elif event.button == "left":
+                if "item" in meta:
+                    self.menu.click(meta["item"])
+                elif "key" in meta:
+                    return self.handle(meta["key"])
+                elif "menu" not in meta:
+                    self.menu.open = False
+            return True
+        sid = meta.get("sid", self.active)
+        state = self.sessions[sid].state if 0 <= sid < len(self.sessions) else self.current.state
+        if wheel:
+            if "area" in meta:
+                scroll(state, meta["area"], wheel * WHEEL_ROWS)
+            return True
+        if event.button != "left":
+            return True
+        if "key" in meta:
+            return self.handle(meta["key"])
+        if any(s.state.detail for s in self.sessions):
+            for s in self.sessions:
+                s.state.detail = None
+            return True
+        if "row" in meta:
+            rows = state.tables.get(meta["row"], ([], 1))[0]
+            if meta["index"] < len(rows):
+                row = rows[meta["index"]]
+                picked = (meta["row"], row_id(row))
+                if state.selected == picked:
+                    state.detail = (meta["row"], row)
+                else:
+                    for s in self.sessions:
+                        s.state.selected = None
+                    state.selected = picked
+                return True
+        for s in self.sessions:
+            s.state.selected = None
+        return True
+
     def tabs(self, theme: themes.Theme) -> Text | None:
         if not self.multi:
             if not self.current.profile:
@@ -172,6 +260,7 @@ class App:
         for i, s in enumerate(self.sessions):
             style = theme.badge(theme.border_live) if i == self.active else f"{theme.muted}"
             out.append(f" {i + 1} {s.name} ", style=style)
+            out.stylize(tag(key=str(i + 1)), len(out) - len(s.name) - 4, len(out))
             out.append(" ")
         if self.cfg.view == "rotate":
             if self.paused:
@@ -182,14 +271,19 @@ class App:
         return out
 
     def render(self, console: Console, now: datetime | None = None) -> Layout:
-        now = now or datetime.now(timezone.utc)
         width, height = console.size
+        layout = self.draw(width, height, now or datetime.now(timezone.utc))
+        self.screen = (layout, width, height)
+        return layout
+
+    def draw(self, width: int, height: int, now: datetime) -> Layout:
         theme = themes.get(self.cfg.theme)
         if self.menu.open:
             return frame(self.current.state, width, height, now, self.cfg, tabs=self.tabs(theme), multi=self.multi,
-                         menu=self.menu.render(theme, height - 6))
+                         menu=self.menu.render(theme, height - 6), sid=self.active)
         if not self.multi or self.cfg.view == "rotate":
-            return frame(self.current.state, width, height, now, self.cfg, tabs=self.tabs(theme), multi=self.multi)
+            return frame(self.current.state, width, height, now, self.cfg, tabs=self.tabs(theme), multi=self.multi,
+                         sid=self.active)
 
         n = len(self.sessions)
         side = n == 2 and width >= SIDE_BY_SIDE_MIN_WIDTH
@@ -203,15 +297,16 @@ class App:
             w = width // 2
             for i, s in enumerate(self.sessions):
                 cells.append(Layout(frame(s.state, w if i == 0 else width - w, body_h, now, self.cfg,
-                                          tabs=badge(i, s), compact=True, with_footer=False)))
+                                          tabs=badge(i, s), compact=True, with_footer=False, sid=i)))
             row = Layout(size=body_h)
             row.split_row(*cells)
             parts = [row]
         else:
             sizes = split_evenly(body_h, {str(i): 1 for i in range(n)})
             parts = [Layout(frame(s.state, width, sizes[str(i)], now, self.cfg, tabs=badge(i, s), compact=True,
-                                  with_footer=False), size=sizes[str(i)])
+                                  with_footer=False, sid=i), size=sizes[str(i)])
                      for i, s in enumerate(self.sessions)]
+        mode = "detail" if any(s.state.detail for s in self.sessions) else ""
         layout = Layout()
-        layout.split_column(*parts, Layout(footer(theme, True, False, self.cfg.style), size=1))
+        layout.split_column(*parts, Layout(footer(theme, True, mode, self.cfg.style), size=1))
         return layout

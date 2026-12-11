@@ -50,6 +50,12 @@ class State:
     errors: dict[str, str] = field(default_factory=dict)
     hist_mode: str = "recent"  # "recent" or "slow", toggled with the l key
     show_graphs: bool = True  # toggled with the g key
+    # what the person is looking at; changed by the mouse and the arrow keys
+    scroll: dict[str, int] = field(default_factory=dict)  # table -> first row shown
+    # table -> (its rows in screen order, how many fit), recorded while drawing
+    tables: dict[str, tuple[list[dict], int]] = field(default_factory=dict)
+    selected: tuple[str, tuple] | None = None  # (table, row_id(row)) of the highlighted row
+    detail: tuple[str, dict] | None = None  # (table, row) shown in the detail box
 
     def __post_init__(self) -> None:
         self._live = LiveQueries()
@@ -147,3 +153,9 @@ def fmt_local(dt: datetime | None, today: datetime | None = None) -> str:
 
 def short_err(e: Exception) -> str:
     return (type(e).__name__ + ": " + str(e)).replace("\n", " ")[:160]
+
+
+def row_id(row: dict) -> tuple:
+    """Identifies a run or a query across refreshes, which rebuild every row."""
+    return (row.get("src"), row.get("ws"), row.get("item") or row.get("dsid") or row.get("sid"),
+            str(row.get("start")), "" if row.get("dsid") else (row.get("text") or "")[:80])

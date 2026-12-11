@@ -167,17 +167,18 @@ def live(app: App, console: Console) -> None:
     for s in app.sessions:
         s.start(stop)
     try:
-        with keys.raw_input(), Live(app.render(console), console=console, screen=True,
-                                    auto_refresh=False) as screen:
+        with keys.Terminal() as terminal, Live(app.render(console), console=console, screen=True,
+                                               auto_refresh=False) as screen:
             last = 0.0
             while True:
-                pressed = False
-                while (k := keys.read_key()) is not None:
-                    pressed = True
-                    if not app.handle(k):
+                terminal.mouse(app.cfg.mouse)  # the menu can turn it on or off
+                events = terminal.read()
+                for event in events:
+                    keep = app.click(event, console) if isinstance(event, keys.Mouse) else app.handle(event)
+                    if not keep:
                         return
                 app.tick()
-                if pressed or time.monotonic() - last >= 0.25:
+                if events or time.monotonic() - last >= 0.25:
                     screen.update(app.render(console), refresh=True)
                     last = time.monotonic()
                 time.sleep(0.03)

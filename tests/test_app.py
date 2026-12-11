@@ -143,8 +143,8 @@ def test_menu_changes_settings():
     app.handle(keys.DOWN)
     app.handle(keys.RIGHT)  # theme
     assert app.cfg.theme != "default"
-    for _ in range(3):
-        app.handle(keys.DOWN)  # layout, then the first panel toggles
+    for _ in range(4):
+        app.handle(keys.DOWN)  # layout, mouse, then the first panel toggles
     app.handle(keys.ENTER)
     assert app.cfg.panels["graph_sql"] is False
     app.handle(keys.ESC)
