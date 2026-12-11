@@ -10,6 +10,7 @@ from rich.align import Align
 from rich.console import Console, Group, RenderableType
 from rich.layout import Layout
 from rich.panel import Panel
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
@@ -18,7 +19,8 @@ from fabtop import theme as themes
 from fabtop.config import Config
 from fabtop.graph import AreaGraph, PairBarChart
 from fabtop.logo import logo
-from fabtop.model import FAILED, RECENT_HOURS, State, fmt_dur, fmt_local, is_active
+from fabtop.model import FAILED, RECENT_HOURS, State, fmt_dur, fmt_local, is_active, row_id
+from fabtop.mouse import footer_keys, position, tag, window
 from fabtop.series import (
     HOUR,
     MINUTE,
@@ -80,12 +82,17 @@ def meter(value: float, vmax: float, width: int, theme: Theme) -> Text:
     return Text.assemble(("▰" * filled, theme.warn), ("▱" * (width - filled), theme.border))
 
 
-def panel(body: RenderableType, title: str, count: int, theme: Theme, border: str, extra: str = "") -> Panel:
+def panel(body: RenderableType, title: str, count: int, theme: Theme, border: str, extra: str = "",
+          meta: dict | None = None, button: str = "") -> Panel:
+    """A table's box. `meta` marks the whole box for the mouse; `button` makes the title a key."""
     heading = Text.assemble((f" {title} ", f"bold {border}"), (str(count), f"bold {theme.accent}"))
+    if button:
+        heading.stylize(tag(key=button), 0, len(title) + 2)
     if extra:
         heading.append(f" {extra}", style=theme.muted)
     heading.append(" ")
-    return Panel(body, title=heading, title_align="left", border_style=border, box=box.ROUNDED)
+    return Panel(body, title=heading, title_align="left", border_style=border, box=box.ROUNDED,
+                 style=tag(**meta) if meta else "")
 
 
 def table(theme: Theme) -> Table:
@@ -94,7 +101,16 @@ def table(theme: Theme) -> Table:
                  row_styles=["", f"on {theme.zebra}"] if theme.zebra else None)
 
 
-def runs_table(title: str, rows: list[dict], limit: int, now: datetime, active: bool, theme: Theme) -> Panel:
+def row_style(state: State, key: str, sid: int, index: int, row: dict, theme: Theme) -> Style:
+    """Marks a row for the mouse, and highlights it when it is the selected one."""
+    style = tag(row=key, index=index, sid=sid)
+    if state.selected == (key, row_id(row)):
+        style += Style.parse(theme.selected)
+    return style
+
+
+def runs_table(title: str, key: str, rows: list[dict], limit: int, now: datetime, active: bool, theme: Theme,
+               state: State, sid: int = 0) -> Panel:
     t = table(theme)
     t.add_column("Type", no_wrap=True, max_width=12, style=theme.muted)
     t.add_column("Workspace", no_wrap=True, overflow="ellipsis", max_width=18)
@@ -105,20 +121,24 @@ def runs_table(title: str, rows: list[dict], limit: int, now: datetime, active: 
     t.add_column("Trigger" if active else "Error / trigger", no_wrap=True, overflow="ellipsis", ratio=2)
     durations = [((r["end"] or now) - r["start"]).total_seconds() if r["start"] else None for r in rows]
     longest = max([d for d in durations if d] or [1.0])
-    for r, dur in list(zip(rows, durations, strict=True))[:limit]:
+    start, shown = window(state, key, rows, limit)
+    for i, r in enumerate(shown, start):
+        dur = durations[i]
         extra = r["invoke"] if active or not r["error"] else r["error"]
         duration = Text(fmt_dur(dur), style=theme.warn if active else theme.text)
         if active and dur:
             duration = Text.assemble(meter(dur, longest, 5, theme), " ", duration)
         t.add_row(r["kind"], r["ws"], r["item"], status_text(r["status"], theme), fmt_local(r["start"]),
-                  duration, Text(extra or "", style=theme.fail if r["error"] and not active else theme.muted))
+                  duration, Text(extra or "", style=theme.fail if r["error"] and not active else theme.muted),
+                  style=row_style(state, key, sid, i, r, theme))
     if not rows:
         t.add_row("", "", Text("nothing running" if active else "no runs", style=theme.muted), "", "", "", "")
-    more = f"+{len(rows) - limit} more" if len(rows) > limit else ""
-    return panel(t, title, len(rows), theme, theme.border_live if active else theme.border, more)
+    return panel(t, title, len(rows), theme, theme.border_live if active else theme.border,
+                 position(len(rows), start, limit), {"area": key, "sid": sid})
 
 
-def sql_table(title: str, rows: list[dict], limit: int, history: bool, theme: Theme, extra: str = "") -> Panel:
+def sql_table(title: str, key: str, rows: list[dict], limit: int, history: bool, theme: Theme, state: State,
+              sid: int = 0, extra: str = "") -> Panel:
     t = table(theme)
     if history:
         t.add_column("", no_wrap=True, width=1)
@@ -128,19 +148,20 @@ def sql_table(title: str, rows: list[dict], limit: int, history: bool, theme: Th
     t.add_column("Elapsed", no_wrap=True, justify="right")
     t.add_column("Login", no_wrap=True, overflow="ellipsis", max_width=22, style=theme.muted)
     t.add_column("SQL", no_wrap=True, overflow="ellipsis", ratio=3)
-    for r in rows[:limit]:
+    start, shown = window(state, key, rows, limit)
+    for i, r in enumerate(shown, start):
         cells = []
         if history:
             cells.append(Text(LIVE_MARK, style=theme.accent) if r.get("live") else "")
         col3 = Text(fmt_local(r["start"]), style=theme.muted) if history else status_text(r["status"], theme)
         cells += [r["ws"], r["db"] or "-", col3, elapsed_text(r["secs"], theme),
                   (r["login"] or "").split("@")[0], sql_text(r["text"], theme)]
-        t.add_row(*cells)
+        t.add_row(*cells, style=row_style(state, key, sid, i, r, theme))
     if not rows:
         t.add_row(*([""] * (len(t.columns) - 1)), Text("nothing", style=theme.muted))
-    more = f"+{len(rows) - limit} more" if len(rows) > limit else ""
     border = theme.border if history else theme.border_sql
-    return panel(t, title, len(rows), theme, border, "  ".join(b for b in (extra, more) if b))
+    note = "  ".join(b for b in (extra, position(len(rows), start, limit)) if b)
+    return panel(t, title, len(rows), theme, border, note, {"area": key, "sid": sid}, button="l" if history else "")
 
 
 def merged_history(state_hist: list[dict], live: list[dict], marks: dict[str, datetime]) -> list[dict]:
@@ -273,28 +294,54 @@ def header(state: State, theme: Theme, now: datetime, active: list[dict], failed
     return Panel(Group(top, second, status), box=box.HORIZONTALS, padding=(0, 1), border_style=theme.border), 5
 
 
-def footer(theme: Theme, multi: bool, menu: bool, style: str = "classic") -> Text:
+def footer(theme: Theme, multi: bool, mode: str = "", style: str = "classic") -> Text:
+    """The keys at the bottom; each one is also a button. mode is "", "menu" or "detail"."""
     if style == "minimal":
-        return minimal.footer(theme, multi, menu)
-    if menu:
-        keys = [("↑↓", "move"), ("←→", "change"), ("enter", "toggle"), ("esc", "close")]
-    else:
-        keys = [("q", "quit"), ("m", "menu"), ("l", "recent/slowest"), ("g", "graphs")]
-        if multi:
-            keys += [("tab", "next fabric"), ("p", "pause"), ("v", "rotate/split")]
+        return minimal.footer(theme, multi, mode)
     out = Text(" ")
-    for k, label in keys:
-        out.append(f" {k} ", style=theme.badge(theme.accent))
-        out.append(f" {label}  ", style=theme.muted)
+    for label, text, key in footer_keys(multi, mode):
+        out.append(f" {label} ", style=theme.badge(theme.accent))
+        if key:
+            out.stylize(tag(key=key), len(out) - len(label) - 2, len(out))
+        out.append(f" {text}  ", style=theme.muted)
     out.no_wrap = True
     out.overflow = "ellipsis"
     return out
 
 
+def detail_box(table: str, row: dict, theme: Theme, width: int, now: datetime) -> Panel:
+    """Every field of one run or query, with the full error or SQL text."""
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column(style=theme.muted, no_wrap=True)
+    grid.add_column(overflow="fold")
+    if table in ("running", "runs"):
+        secs = ((row["end"] or now) - row["start"]).total_seconds() if row["start"] else None
+        title = row["item"]
+        fields = [("Type", row["kind"]), ("Workspace", row["ws"]), ("Status", status_text(row["status"], theme)),
+                  ("Started", fmt_local(row["start"])), ("Ended", fmt_local(row["end"])),
+                  ("Duration", fmt_dur(secs)), ("Trigger", row.get("invoke") or "-")]
+        if row.get("error"):
+            fields.append(("Error", Text(row["error"], style=theme.fail)))
+    else:
+        title = "query" if table == "queries" else "active request"
+        when = (("Started", fmt_local(row["start"])) if row.get("start")
+                else ("Status", status_text(row["status"], theme)))
+        fields = [("Workspace", row["ws"]), ("Database", row.get("db") or "-"), ("Login", row.get("login") or "-"),
+                  when, ("Elapsed", fmt_dur(row["secs"])), ("Statement id", row.get("dsid") or "-")]
+        if row.get("live"):
+            fields.append(("Source", "seen live; queryinsights has not logged it yet"))
+        fields.append(("SQL", sql_text(row["text"] or "", theme)))
+    for name, value in fields:
+        grid.add_row(name, value if isinstance(value, Text) else Text(str(value), style=theme.text))
+    return Panel(grid, title=Text(f" {title} ", style=f"bold {theme.accent}"), title_align="left",
+                 subtitle=Text(" esc or click to close ", style=theme.muted), border_style=theme.accent,
+                 box=box.ROUNDED, padding=(1, 2), width=max(20, min(110, width - 4)), style=tag(detail=1))
+
+
 def frame(state: State, width: int, height: int, now: datetime | None = None, cfg: Config | None = None,
           tabs: Text | None = None, compact: bool = False, with_footer: bool = True, multi: bool = False,
-          menu: RenderableType | None = None) -> Layout:
-    """One Fabric's screen at the given size."""
+          menu: RenderableType | None = None, sid: int = 0) -> Layout:
+    """One Fabric's screen at the given size. `sid` tells the mouse which Fabric a click is on."""
     now = now or datetime.now(timezone.utc)
     cfg = cfg or Config()
     theme = themes.get(cfg.theme)
@@ -330,6 +377,9 @@ def frame(state: State, width: int, height: int, now: datetime | None = None, cf
     body_h = max(0, height - head_h - foot_h)
     parts = [Layout(head, size=head_h)]
 
+    detail = state.detail if menu is None else None
+    if detail is not None:
+        menu = detail_box(*detail, theme, width, now)
     if menu is not None:
         parts.append(Layout(Align.center(menu, vertical="middle"), size=body_h))
     elif loading:
@@ -337,16 +387,17 @@ def frame(state: State, width: int, height: int, now: datetime | None = None, cf
         parts.append(Layout(Align.center(splash, vertical="middle"), size=body_h))
     else:
         parts += draw_body(state, runs, active, done, sql_active, history, minutes, now, width, body_h, cfg, theme,
-                      lag, hist_title, hist_extra)
+                           lag, hist_title, hist_extra, sid=sid)
     if with_footer:
-        parts.append(Layout(footer(theme, multi, menu is not None, cfg.style), size=1))
+        mode = "detail" if detail is not None else "menu" if menu is not None else ""
+        parts.append(Layout(footer(theme, multi, mode, cfg.style), size=1))
     layout = Layout()
     layout.split_column(*parts)
     return layout
 
 
 def body(state, runs, active, done, sql_active, history, minutes, now, width, body_h, cfg, theme,
-         lag, hist_title, hist_extra) -> list[Layout]:
+         lag, hist_title, hist_extra, sid=0) -> list[Layout]:
     shown = [k for k in ("running", "active_sql", "runs", "queries") if cfg.shown(k)]
     columns = cfg.layout == "columns" or (cfg.layout == "auto" and width >= WIDE)
     left = [k for k in ("running", "runs") if k in shown]
@@ -376,12 +427,13 @@ def body(state, runs, active, done, sql_active, history, minutes, now, width, bo
     def make(key: str, h: int) -> Panel:
         limit = max(1, h - 4)  # borders and the table header
         if key == "running":
-            return runs_table("Running now", active, limit, now, True, theme)
+            return runs_table("Running now", key, active, limit, now, True, theme, state, sid)
         if key == "runs":
-            return runs_table(f"Runs · last {RECENT_HOURS}h", done, limit, now, False, theme)
+            return runs_table(f"Runs · last {RECENT_HOURS}h", key, done, limit, now, False, theme, state, sid)
         if key == "active_sql":
-            return sql_table("Active SQL", sql_active, limit, False, theme, f"sampled every {cfg.sql_poll_seconds}s")
-        return sql_table(hist_title, history, limit, True, theme, hist_extra)
+            return sql_table("Active SQL", key, sql_active, limit, False, theme, state, sid,
+                             f"sampled every {cfg.sql_poll_seconds}s")
+        return sql_table(hist_title, key, history, limit, True, theme, state, sid, hist_extra)
 
     def stack(keys: list[str], h: int) -> list[Layout]:
         weights = {"running": 2, "active_sql": 2, "runs": 3, "queries": 3}

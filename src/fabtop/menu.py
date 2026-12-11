@@ -12,6 +12,7 @@ from rich import box
 from rich.align import Align
 from rich.console import Group
 from rich.panel import Panel
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
@@ -19,6 +20,7 @@ from fabtop import keys
 from fabtop.config import JOBS_POLL_CHOICES, LAYOUTS, PANELS, ROTATE_CHOICES, SQL_POLL_CHOICES, STYLES, VIEWS, Config
 from fabtop.logo import HEIGHT as LOGO_HEIGHT
 from fabtop.logo import logo
+from fabtop.mouse import tag
 from fabtop.theme import THEMES, Theme
 
 
@@ -60,6 +62,7 @@ class Menu:
             Item("Style", lambda: cfg.style, setter("style", STYLES)),
             Item("Theme", lambda: cfg.theme, setter("theme", THEMES)),
             Item("Layout", lambda: cfg.layout, setter("layout", LAYOUTS)),
+            Item("Mouse", lambda: "on" if cfg.mouse else "off", lambda _d: setattr(cfg, "mouse", not cfg.mouse)),
             Item("Panels", str, section=True),
         ]
         out += [Item(label, lambda p=key: "on" if cfg.shown(p) else "off", toggle(key))
@@ -103,6 +106,12 @@ class Menu:
                 item.step(-1 if key in (keys.LEFT, "h") else 1)
                 self.on_change()
 
+    def click(self, index: int) -> None:
+        """A click on an item: select it and change it, like enter."""
+        if 0 <= index < len(self.items()) and not self.items()[index].section:
+            self.cursor = index
+            self.handle(keys.ENTER)
+
     def render(self, theme: Theme, max_height: int) -> Panel:
         items = self.items()
         t = Table.grid(padding=(0, 2))
@@ -113,14 +122,15 @@ class Menu:
             if it.section:
                 rows.append((Text(it.label.upper(), style=f"bold {theme.accent}"), Text(""), None))
                 continue
+            clickable = tag(item=i)
             value = it.value()
             arrows = value not in ("on", "off", "enter")
             shown = f"◂ {value} ▸" if arrows else value
             style = theme.ok if value == "on" else theme.muted if value == "off" else theme.text
             if i == self.cursor:
-                rows.append((Text("▸ " + it.label), Text(shown), theme.badge(theme.accent)))
+                rows.append((Text("▸ " + it.label), Text(shown), Style.parse(theme.badge(theme.accent)) + clickable))
             else:
-                rows.append((Text("  " + it.label, style=theme.text), Text(shown, style=style), None))
+                rows.append((Text("  " + it.label, style=theme.text), Text(shown, style=style), clickable))
         # the logo always shows unless the terminal is very short; the list scrolls instead
         with_logo = max_height - 6 >= LOGO_HEIGHT + 1 + 5
         room = max(3, max_height - 6 - (LOGO_HEIGHT + 1 if with_logo else 0))
@@ -130,4 +140,4 @@ class Menu:
         hint = Text(" saved in ~/.fabtop · more fabrics: fabtop profile add ", style=theme.muted)
         body = Group(Align.center(logo(theme)), Text(""), Align.center(t)) if with_logo else Align.center(t)
         return Panel(body, title=Text(" settings ", style=f"bold {theme.accent}"), subtitle=hint,
-                     border_style=theme.accent, box=box.ROUNDED, padding=(1, 3), width=72)
+                     border_style=theme.accent, box=box.ROUNDED, padding=(1, 3), width=72, style=tag(menu=1))

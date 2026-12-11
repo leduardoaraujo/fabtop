@@ -64,6 +64,7 @@ class Config:
     theme: str = "default"
     panels: dict[str, bool] = field(default_factory=lambda: dict.fromkeys(PANELS, True))
     layout: str = "auto"  # auto: columns when wide enough; columns; stack
+    mouse: bool = True  # clicks and the wheel; off leaves the mouse to the terminal (text selection)
     view: str = "rotate"  # with several profiles: rotate between them, or split the screen
     rotate_seconds: int = 30
     sql_poll_seconds: int = 5
