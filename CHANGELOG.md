@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - Mouse, like btop. Footer keys, tabs and the query history title are buttons. Click a row to select it, and again (or `enter`) to see every field with the full error or SQL text; `↑` `↓` move through the rows. The wheel scrolls the table under the pointer, and table titles show which rows are visible. The menu works with the mouse too, and has an option to turn it off.
 - Keys and mouse are read the same way on Windows and Unix (VT input on Windows).
